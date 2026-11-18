@@ -1,0 +1,71 @@
+# FHI-aims PBE+TS TRPMD of 16 waters (i-PI, 16 beads, one FHI-aims client per
+# bead), then a DFPT dipole and polarizability for every bead of each snapshot;
+# the series averages mu over beads (the RPMD estimator).
+name: water_aims_pimd_dipole
+species_list: [H, O]
+iterations: 1
+
+dataset:
+  initial: data/water16_box.xyz   # start; 0.997 g/cm^3, L = 7.830 A
+  dipole_key: mu
+  polarizability_key: alpha
+  dipole_unit: e*angstrom
+  polarizability_unit: angstrom^3
+  periodic: false
+
+pimd:
+  worker: roihu_worker
+  exec_config: roihu_aims_config
+  # 16 clients x 16 ranks = 2 nodes; i-PI runs beside them on the batch node.
+  resources: {account: project_2003566, partition: medium, nodes: 2,
+              ntasks_per_node: 128, time: "24:00:00", mem_per_cpu: 1G}
+  nbeads: 16
+  ranks_per_client: 16
+  temperature_k: 300
+  timestep_fs: 0.5
+  total_steps: 2000        # 1 ps
+  tau_fs: 100              # centroid thermostat
+  pile_lambda: 0.5         # internal modes, critically damped
+  traj_stride: 10          # bead positions saved every 5 fs
+  ipi_command: /scratch/project_2003566/zarrout1/water_ipi/venv/bin/i-pi
+  user_params:
+    species_dir: /projappl/project_2006384/install/FHIaims/species_defaults/defaults_2020/light
+    xc: pbe
+    vdw_correction_hirshfeld: true
+    k_grid: [2, 2, 2]
+
+snapshots:
+  skip_fs: 250.0
+  stride: 40               # MD steps (20 fs); multiple of traj_stride
+  max_snapshots: null
+
+aims:
+  worker: roihu_worker
+  exec_config: roihu_aims_config
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 1, time: "00:30:00", mem: 8G}
+  resource_tiers:
+    - max_atoms: null
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 64, time: "01:30:00", mem_per_cpu: 2G}
+  max_attempts: 3
+  walltime_margin: 300.0
+  molecular: true
+  user_params:
+    species_dir: /projappl/project_2006384/install/FHIaims/species_defaults/defaults_2020/tight
+    xc: pbe
+    electric_field_response: DFPT
+    output: [dipole, mulliken]
+    compute_forces: true
+    sc_iter_limit: 200
+    sc_accuracy_rho: 1.0e-5
+    KS_method: parallel
+  require_all: false
+
+# Unused by this flow; TrainingConfig validates them.
+fit:
+  hyperparameters_file: gap_hypers.yaml
+energy_fit:
+  enabled: false
+validation:
+  enabled: false

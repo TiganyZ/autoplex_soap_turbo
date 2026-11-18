@@ -277,6 +277,70 @@ def stubbed_energy_stages() -> Iterator[None]:
         module._reference_stage = previous_stage
 
 
+@job(data="frames")
+def stub_aims_md(structure, settings=None):
+    """A jittered trajectory of the real start structure, as long as MD_run asks."""
+    from autoplex_soap_turbo.aims.md import AimsMDSettings  # noqa: PLC0415
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+
+    md = AimsMDSettings.from_dict(settings)
+    dt_fs = md.time_step_fs()
+    n_steps = int(float(md.merged_params()["MD_run"].split()[0]) * 1000.0 / dt_fs) + 1
+    start = as_atoms(structure)[0]
+    rng = np.random.default_rng(0)
+    frames = []
+    for step in range(n_steps):
+        frame = start.copy()
+        frame.positions += rng.normal(scale=0.01, size=frame.positions.shape)
+        frame.info.update(md_step=step, md_time_fs=dt_fs * step)
+        frames.append(frame)
+    return {"completed": True, "n_frames": len(frames), "time_step_fs": dt_fs,
+            "frames": frames_to_payload(frames)}
+
+
+@job(data="frames")
+def stub_aims_pimd(structure, settings=None):
+    """Jittered beads of the real start structure at every saved TRPMD step."""
+    from autoplex_soap_turbo.aims.pimd import AimsPIMDSettings  # noqa: PLC0415
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+
+    pimd = AimsPIMDSettings.from_dict(settings)
+    start = as_atoms(structure)[0]
+    rng = np.random.default_rng(0)
+    frames = []
+    for step in range(0, pimd.total_steps + 1, pimd.traj_stride):
+        for bead in range(pimd.nbeads):
+            frame = start.copy()
+            frame.positions += rng.normal(scale=0.01, size=frame.positions.shape)
+            frame.info.update(md_step=step, md_time_fs=pimd.timestep_fs * step, bead=bead)
+            frames.append(frame)
+    return {"completed": True, "n_frames": len(frames), "nbeads": pimd.nbeads,
+            "time_step_fs": pimd.timestep_fs, "thermo": [],
+            "frames": frames_to_payload(frames)}
+
+
+@contextlib.contextmanager
+def stubbed_aimd_stages() -> Iterator[None]:
+    """Fake the FHI-aims MD/TRPMD and the DFPT stage of ``flows.aimd_dipole``."""
+    from autoplex_soap_turbo.flows import aimd_dipole
+    from autoplex_soap_turbo.flows import iterative_dipole as module
+
+    previous_md = aimd_dipole.run_aims_md
+    previous_pimd = aimd_dipole.run_aims_pimd
+    previous_stage = module._reference_stage
+    aimd_dipole.run_aims_md = stub_aims_md
+    aimd_dipole.run_aims_pimd = stub_aims_pimd
+    module._reference_stage = lambda selected, settings, iteration: stub_reference(
+        selected, iteration
+    )
+    try:
+        yield
+    finally:
+        aimd_dipole.run_aims_md = previous_md
+        aimd_dipole.run_aims_pimd = previous_pimd
+        module._reference_stage = previous_stage
+
+
 def memory_job_store():
     """An in-memory ``JobStore`` with the additional store the payloads need.
 

@@ -750,7 +750,12 @@ class TrainingConfig:
             raise ConfigError(f"{path}: {error}") from None
         if not isinstance(raw, dict):
             raise ConfigError(f"{path}: expected a mapping at the top level")
+        return cls.from_mapping(raw, path)
 
+    @classmethod
+    def from_mapping(cls, raw: dict, path: Path) -> TrainingConfig:
+        """Validate an already-loaded settings mapping; ``path`` names its file."""
+        raw = dict(raw)
         nested = {
             "dataset": DatasetSettings,
             "aims": AimsSettings,

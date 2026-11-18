@@ -1,0 +1,64 @@
+# FHI-aims PBE+TS MD of 16 waters, then a DFPT dipole and polarizability for
+# every snapshot, computed on the same 16 molecules unwrapped into vacuum.
+name: water_aimd_dipole
+species_list: [H, O]
+iterations: 1
+
+dataset:
+  initial: data/water16_box.xyz   # MD start; 0.997 g/cm^3, L = 7.830 A
+  dipole_key: mu
+  polarizability_key: alpha
+  dipole_unit: e*angstrom
+  polarizability_unit: angstrom^3
+  periodic: false
+
+aimd:
+  worker: roihu_worker
+  exec_config: roihu_aims_config
+  resources: {account: project_2003566, partition: medium, nodes: 1,
+              ntasks_per_node: 128, time: "12:00:00"}
+  user_params:
+    species_dir: /projappl/project_2006384/install/FHIaims/species_defaults/defaults_2020/light
+    xc: pbe
+    vdw_correction_hirshfeld: true
+    k_grid: [2, 2, 2]
+    MD_run: "2.0 NVT_parrinello 300 0.1"   # ps, thermostat, T (K), tau (ps)
+    MD_time_step: 0.0005                    # ps
+    MD_MB_init: 300
+    MD_RNG_seed: 1
+
+snapshots:
+  skip_fs: 500.0     # equilibration not sent to DFPT
+  stride: 20         # MD steps between snapshots (10 fs)
+  max_snapshots: null
+
+aims:
+  worker: roihu_worker
+  exec_config: roihu_aims_config
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 1, time: "00:20:00", mem: 8G}
+  resource_tiers:
+    - max_atoms: null
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 64, time: "01:30:00", mem_per_cpu: 2G}
+  max_attempts: 3
+  walltime_margin: 300.0
+  molecular: true
+  user_params:
+    species_dir: /projappl/project_2006384/install/FHIaims/species_defaults/defaults_2020/tight
+    xc: pbe
+    electric_field_response: DFPT
+    output: [dipole, mulliken]
+    compute_forces: true
+    sc_iter_limit: 200
+    sc_accuracy_rho: 1.0e-5
+    KS_method: parallel
+  require_all: false
+
+# Unused by this flow; TrainingConfig validates them.
+fit:
+  hyperparameters_file: gap_hypers.yaml
+energy_fit:
+  enabled: false
+validation:
+  enabled: false
