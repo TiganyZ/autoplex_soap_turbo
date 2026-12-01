@@ -19,6 +19,7 @@ from jobflow import Flow, Response, job
 
 from autoplex_soap_turbo.aims.jobs import _pin, resources_for
 from autoplex_soap_turbo.fitting.energy_gap import ENERGY_KEY, FORCES_KEY
+from autoplex_soap_turbo.fitting.local_property_gap import HIRSHFELD_KEY
 from autoplex_soap_turbo.payload import frames_to_payload
 
 logger = logging.getLogger(__name__)
@@ -54,18 +55,46 @@ OMAT24_POTCAR_FUNCTIONAL = "PBE_54"
 SETTINGS_KEYS = ("ENCUT", "PREC", "ISMEAR", "SIGMA", "KSPACING", "GGA", "METAGGA",
                  "LASPH", "IVDW", "LDAU", "ISPIN", "LHFCALC")
 
+#: TS pair radius (A) inside which no two atoms sit: VASP still does the
+#: Hirshfeld partitioning, and the energy, forces and stress stay PBE's. VASP
+#: refuses 1.0 or less; at 1.1 A the Fermi damping is ~1e-7 anyway.
+NO_PAIR_VDW_RADIUS = 1.1
+MAX_NO_PAIR_VDW_RADIUS = 1.2
+
+
+def hirshfeld_incar(vdw_radius: float = NO_PAIR_VDW_RADIUS) -> dict:
+    """INCAR keys for Hirshfeld volumes without a dispersion term in the labels."""
+    if vdw_radius > MAX_NO_PAIR_VDW_RADIUS:
+        raise ValueError(f"VDW_RADIUS {vdw_radius} A would let TS pairs into the PBE labels")
+    return {"IVDW": 20, "VDW_RADIUS": vdw_radius}
+
 
 @dataclass
 class VaspStaticSettings:
-    """How the reference statics are run."""
+    """How the reference statics are run.
+
+    ``hirshfeld`` adds :func:`hirshfeld_incar` and reads each atom's RELVOL
+    into ``REF_hirshfeld_v``.
+    """
 
     user_incar_settings: dict = field(default_factory=dict)
+    user_potcar_settings: dict = field(default_factory=dict)
     resource_tiers: list = field(default_factory=list)
     worker: str | None = None
     exec_config: str | None = None
     batch_resources: dict = field(default_factory=dict)
     name_prefix: str = "vasp static"
     input_set: str = "atomate2"
+    hirshfeld: bool = False
+    vdw_radius: float = NO_PAIR_VDW_RADIUS
+
+    def extra_incar(self) -> dict:
+        if not self.hirshfeld:
+            return {}
+        ivdw = self.user_incar_settings.get("IVDW")
+        if ivdw not in (None, 20):
+            raise ValueError(f"hirshfeld needs IVDW 20, user_incar_settings sets {ivdw}")
+        return hirshfeld_incar(self.vdw_radius)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -81,6 +110,7 @@ class VaspStaticSettings:
     def merged_incar(self) -> dict:
         incar = dict(DEFAULT_STATIC_INCAR)
         incar.update(self.user_incar_settings)
+        incar.update(self.extra_incar())
         if incar.get("NSW"):
             raise ValueError(
                 f"NSW is {incar['NSW']}: that relaxes the structure, so the "
@@ -106,8 +136,8 @@ def make_vasp_static_maker(settings=None, name: str = "vasp static"):
 
     settings = VaspStaticSettings.from_dict(settings)
     if settings.input_set == "omat24":
-        return StaticMaker(name=name,
-                           input_set_generator=omat24_input_set(settings.user_incar_settings))
+        incar = {**settings.user_incar_settings, **settings.extra_incar()}
+        return StaticMaker(name=name, input_set_generator=omat24_input_set(incar))
     if settings.input_set != "atomate2":
         raise ValueError(f"vasp input_set {settings.input_set!r} is not 'atomate2' or 'omat24'")
     return StaticMaker(
@@ -115,6 +145,7 @@ def make_vasp_static_maker(settings=None, name: str = "vasp static"):
         input_set_generator=StaticSetGenerator(
             user_incar_settings=settings.merged_incar(),
             user_kpoints_settings=None,
+            user_potcar_settings=settings.user_potcar_settings,
         ),
     )
 
@@ -146,7 +177,7 @@ def vasp_static_calculations(structures, settings: dict | None = None,
         outputs.append(calculation.output)
 
     harvest = collect_vasp_statics(outputs, frames_to_payload(structures),
-                                   require_all=require_all)
+                                   require_all=require_all, hirshfeld=settings.hirshfeld)
     if settings.resource_tiers:
         _pin(harvest, settings, settings.batch_resources)
     jobs.append(harvest)
@@ -154,23 +185,38 @@ def vasp_static_calculations(structures, settings: dict | None = None,
 
 
 @job(data="frames")
-def collect_vasp_statics(vasp_outputs: list, structures, require_all: bool = False) -> dict:
+def collect_vasp_statics(vasp_outputs: list, structures, require_all: bool = False,
+                         hirshfeld: bool = False) -> dict:
     """Attach each static's energy, forces and virial to its structure.
 
-    One failed calculation drops one frame; the batch survives.
+    One failed calculation drops one frame; the batch survives. With
+    ``hirshfeld`` the volumes come from each OUTCAR, so this job must run on
+    the machine that ran VASP; a frame whose volumes cannot be read keeps its
+    energy and is counted in ``n_without_hirshfeld``.
     """
     from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+    from autoplex_soap_turbo.vasp.parse import hirshfeld_for_job  # noqa: PLC0415
 
     structures = as_atoms(structures)
     if len(vasp_outputs) != len(structures):
         raise ValueError(f"{len(vasp_outputs)} VASP outputs for {len(structures)} structures")
 
-    harvested, failures = [], []
+    harvested, failures, no_volumes = [], [], []
     for index, (output, atoms) in enumerate(zip(vasp_outputs, structures, strict=True)):
         try:
-            harvested.append(static_frame(output, atoms))
+            frame = static_frame(output, atoms)
         except Exception as exc:  # noqa: BLE001 - one bad frame must not lose the batch
             failures.append(f"structure {index}: {exc}")
+            continue
+        if hirshfeld:
+            try:
+                frame.set_array(HIRSHFELD_KEY, hirshfeld_for_job(output, len(frame)))
+            except Exception as exc:  # noqa: BLE001
+                no_volumes.append(f"structure {index}: {exc}")
+        harvested.append(frame)
+
+    for message in no_volumes:
+        logger.warning("no Hirshfeld volumes harvested: %s", message)
 
     for message in failures:
         logger.warning("no energy harvested: %s", message)
@@ -185,6 +231,7 @@ def collect_vasp_statics(vasp_outputs: list, structures, require_all: bool = Fal
         "n_harvested": len(harvested),
         "n_failed": len(failures),
         "failures": failures,
+        "n_without_hirshfeld": len(no_volumes) if hirshfeld else None,
         "frames": frames_to_payload(harvested),
     }
 
@@ -216,6 +263,34 @@ def task_atoms(task) -> Atoms:
     return AseAtomsAdaptor().get_atoms(structure)
 
 
+def vasp_order(atoms: Atoms, task, tolerance: float = 1e-3) -> np.ndarray | None:
+    """Index into ``atoms`` of each site of the task's structure, matched by position.
+
+    atomate2 sorts a structure by electronegativity before writing the POSCAR,
+    so the forces and every per-atom OUTCAR table are in that order, not the
+    input's. None when the task carries no structure to match against.
+    """
+    if _get(task, "output", "structure") is None:
+        return None
+    return match_sites(task_atoms(task), atoms, tolerance)
+
+
+def match_sites(sites: Atoms, atoms: Atoms, tolerance: float = 1e-3) -> np.ndarray:
+    """Index into ``atoms`` of each of ``sites``, by periodic position (A) and species."""
+    if len(sites) != len(atoms):
+        raise ValueError(f"{len(sites)} sites for {len(atoms)} atoms")
+    cell = atoms.cell.array
+    delta = sites.get_scaled_positions()[:, None, :] - atoms.get_scaled_positions()[None, :, :]
+    delta -= np.round(delta)
+    distance = np.linalg.norm(delta @ cell, axis=2)
+    order = distance.argmin(axis=1)
+    if (len(set(order.tolist())) != len(atoms)
+            or distance[np.arange(len(atoms)), order].max() > tolerance
+            or sites.get_chemical_symbols() != [atoms[i].symbol for i in order]):
+        raise ValueError("the two structures do not match site for site")
+    return order
+
+
 def static_frame(task, atoms: Atoms | None = None) -> Atoms:
     """A training frame from one atomate2 VASP task document.
 
@@ -226,6 +301,11 @@ def static_frame(task, atoms: Atoms | None = None) -> Atoms:
     """
     frame = (atoms if atoms is not None else task_atoms(task)).copy()
     frame.calc = None
+    order = vasp_order(frame, task) if atoms is not None else None
+    if order is not None and list(order) != list(range(len(frame))):
+        info = dict(frame.info)
+        frame = frame[order]
+        frame.info = info
 
     energy = _get(task, "calcs_reversed", 0, "output", "ionic_steps", -1, "e_fr_energy")
     kind = "free"
@@ -287,6 +367,9 @@ def settings_digest(task) -> str | None:
     incar = dict(incar)
     chosen = {key: _canonical(incar[key]) for key in SETTINGS_KEYS
               if incar.get(key) is not None}
+    # TS with no pairs inside its radius labels the same surface as no TS.
+    if float(incar.get("VDW_RADIUS", 50.0)) <= MAX_NO_PAIR_VDW_RADIUS:
+        chosen.pop("IVDW", None)
     potcars = _get(task, "input", "potcar_spec") or []
     titles = sorted(str(_get(p, "titel") or p) for p in potcars)
     text = json.dumps({"incar": chosen, "potcar": titles}, sort_keys=True, default=str)

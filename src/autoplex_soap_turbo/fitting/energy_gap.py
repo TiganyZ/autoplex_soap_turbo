@@ -265,6 +265,7 @@ def fit_energy_gap(
     config: EnergyFitConfig | None = None,
     num_processes: int = 1,
     gap_file_name: str = "energy_gap.xml",
+    mpi_ranks: int | None = None,
 ) -> dict:
     """Fit an energy/force GAP and score it on the training and test sets.
 
@@ -291,7 +292,8 @@ def fit_energy_gap(
         gap_file=gap_file_name,
         config=config,
     )
-    gap_path = run_gap_fit(arguments, num_processes=num_processes, workdir=output_dir)
+    gap_path = run_gap_fit(arguments, num_processes=num_processes, workdir=output_dir,
+                           mpi_ranks=mpi_ranks)
 
     results: dict = {
         "gap_file": str(gap_path),

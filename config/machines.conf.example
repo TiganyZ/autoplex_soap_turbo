@@ -48,6 +48,9 @@ mongodb_auth_source=              # leave empty to authenticate against $mongodb
 #   max_jobs=N                jobflow-remote concurrency cap       (default 10)
 #   python_version=3.11       interpreter for the uv venv
 #   vasp_cmd="srun vasp_std"  VASP launch command
+#   run_dir=/path             where jobflow-remote creates job directories
+#                             (default <work_dir>/run), e.g. on a filesystem with
+#                             more room than the one holding the install
 #   gap_fit_env=/path/env.sh  shell file that puts an existing gap_fit on PATH.
 #                             Set this when a suitable QUIP build already exists
 #                             so setup does not try to build one.

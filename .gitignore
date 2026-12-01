@@ -67,3 +67,5 @@ tutorial/runs/
 /examples/ir_spectra
 /tests/test_ir_spectra_example.py
 !docs/logo.png
+# Potential files a workflow reads; copied in by its data/ scripts.
+workflows/**/data/gap_files/

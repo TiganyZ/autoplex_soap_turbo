@@ -1,0 +1,188 @@
+<pairpot>
+<Potential label="pairpot" init_args="IP Glue" />
+<Glue_params n_types="3">
+ <per_type_data atomic_num="32" type="1">
+  
+  <density num_points="10" density_y1="0.0" density_yn="0.0">
+   <point a="0.5" rho="0.2" />
+   <point a="1.0" rho="0.2" />
+   <point a="1.5" rho="0.2" />
+   <point a="2.0" rho="0.2" />
+   <point a="2.5" rho="0.2" />
+   <point a="3.0" rho="0.2" />
+   <point a="3.5" rho="0.2" />
+   <point a="4.0" rho="0.2" />
+   <point a="4.5" rho="0.2" />
+   <point a="5.0" rho="0.2" />
+  </density>
+  <potential_density num_points="10">
+   <point rho="0.0" E="0.0" />
+   <point rho="0.1111111111111111" E="0.0" />
+   <point rho="0.2222222222222222" E="0.0" />
+   <point rho="0.3333333333333333" E="0.0" />
+   <point rho="0.4444444444444444" E="0.0" />
+   <point rho="0.5555555555555556" E="0.0" />
+   <point rho="0.6666666666666666" E="0.0" />
+   <point rho="0.7777777777777777" E="0.0" />
+   <point rho="0.8888888888888888" E="0.0" />
+   <point rho="1.0" E="0.0" />
+  </potential_density>
+ </per_type_data>
+ <per_type_data atomic_num="51" type="2">
+  
+  <density num_points="10" density_y1="0.0" density_yn="0.0">
+   <point a="0.5" rho="0.2" />
+   <point a="1.0" rho="0.2" />
+   <point a="1.5" rho="0.2" />
+   <point a="2.0" rho="0.2" />
+   <point a="2.5" rho="0.2" />
+   <point a="3.0" rho="0.2" />
+   <point a="3.5" rho="0.2" />
+   <point a="4.0" rho="0.2" />
+   <point a="4.5" rho="0.2" />
+   <point a="5.0" rho="0.2" />
+  </density>
+  <potential_density num_points="10">
+   <point rho="0.0" E="0.0" />
+   <point rho="0.1111111111111111" E="0.0" />
+   <point rho="0.2222222222222222" E="0.0" />
+   <point rho="0.3333333333333333" E="0.0" />
+   <point rho="0.4444444444444444" E="0.0" />
+   <point rho="0.5555555555555556" E="0.0" />
+   <point rho="0.6666666666666666" E="0.0" />
+   <point rho="0.7777777777777777" E="0.0" />
+   <point rho="0.8888888888888888" E="0.0" />
+   <point rho="1.0" E="0.0" />
+  </potential_density>
+ </per_type_data>
+ <per_type_data atomic_num="52" type="3">
+  
+  <density num_points="10" density_y1="0.0" density_yn="0.0">
+   <point a="0.5" rho="0.2" />
+   <point a="1.0" rho="0.2" />
+   <point a="1.5" rho="0.2" />
+   <point a="2.0" rho="0.2" />
+   <point a="2.5" rho="0.2" />
+   <point a="3.0" rho="0.2" />
+   <point a="3.5" rho="0.2" />
+   <point a="4.0" rho="0.2" />
+   <point a="4.5" rho="0.2" />
+   <point a="5.0" rho="0.2" />
+  </density>
+  <potential_density num_points="10">
+   <point rho="0.0" E="0.0" />
+   <point rho="0.1111111111111111" E="0.0" />
+   <point rho="0.2222222222222222" E="0.0" />
+   <point rho="0.3333333333333333" E="0.0" />
+   <point rho="0.4444444444444444" E="0.0" />
+   <point rho="0.5555555555555556" E="0.0" />
+   <point rho="0.6666666666666666" E="0.0" />
+   <point rho="0.7777777777777777" E="0.0" />
+   <point rho="0.8888888888888888" E="0.0" />
+   <point rho="1.0" E="0.0" />
+  </potential_density>
+ </per_type_data>
+ <per_pair_data type1="1" type2="1">
+  
+  <potential_pair num_points="12" y1="1.e50" yn="0.0">
+   <point r="1.1000000000" E="47.2612558287" />
+   <point r="1.2000000000" E="30.2255209770" />
+   <point r="1.3000000000" E="17.3661368228" />
+   <point r="1.4000000000" E="8.6926422501" />
+   <point r="1.5000000000" E="3.5628585500" />
+   <point r="1.6000000000" E="1.0011681306" />
+   <point r="1.7000000000" E="0.0231756117" />
+   <point r="1.8000000000" E="-0.1571833308" />
+   <point r="1.9000000000" E="-0.0667702532" />
+   <point r="2.0000000000" E="-0.0000000000" />
+   <point r="2.1000000000" E="-0.0000000000" />
+   <point r="2.2000000000" E="-0.0000000000" />
+  </potential_pair>
+ </per_pair_data>
+ <per_pair_data type1="1" type2="2">
+  
+  <potential_pair num_points="12" y1="1.e50" yn="0.0">
+   <point r="1.1000000000" E="72.2253328947" />
+   <point r="1.2000000000" E="49.0172459098" />
+   <point r="1.3000000000" E="30.3465859245" />
+   <point r="1.4000000000" E="16.7374715333" />
+   <point r="1.5000000000" E="7.9542809600" />
+   <point r="1.6000000000" E="3.0570876398" />
+   <point r="1.7000000000" E="0.8011449394" />
+   <point r="1.8000000000" E="0.0480333556" />
+   <point r="1.9000000000" E="-0.0427267235" />
+   <point r="2.0000000000" E="-0.0000000000" />
+   <point r="2.1000000000" E="-0.0000000000" />
+   <point r="2.2000000000" E="-0.0000000000" />
+  </potential_pair>
+ </per_pair_data>
+ <per_pair_data type1="1" type2="3">
+  
+  <potential_pair num_points="12" y1="1.e50" yn="0.0">
+   <point r="1.1000000000" E="88.8863358827" />
+   <point r="1.2000000000" E="60.2884741443" />
+   <point r="1.3000000000" E="37.0901590383" />
+   <point r="1.4000000000" E="20.2128384139" />
+   <point r="1.5000000000" E="9.4433287950" />
+   <point r="1.6000000000" E="3.5390649320" />
+   <point r="1.7000000000" E="0.8767597640" />
+   <point r="1.8000000000" E="0.0202231227" />
+   <point r="1.9000000000" E="-0.0602434759" />
+   <point r="2.0000000000" E="-0.0000000000" />
+   <point r="2.1000000000" E="-0.0000000000" />
+   <point r="2.2000000000" E="-0.0000000000" />
+  </potential_pair>
+ </per_pair_data>
+ <per_pair_data type1="2" type2="2">
+  
+  <potential_pair num_points="12" y1="1.e50" yn="0.0">
+   <point r="1.1000000000" E="95.3596589201" />
+   <point r="1.2000000000" E="68.5777333277" />
+   <point r="1.3000000000" E="45.6112407527" />
+   <point r="1.4000000000" E="27.3479099706" />
+   <point r="1.5000000000" E="14.3318861050" />
+   <point r="1.6000000000" E="6.3181259031" />
+   <point r="1.7000000000" E="2.1681251892" />
+   <point r="1.8000000000" E="0.4680564568" />
+   <point r="1.9000000000" E="0.0225312328" />
+   <point r="2.0000000000" E="-0.0000000000" />
+   <point r="2.1000000000" E="-0.0000000000" />
+   <point r="2.2000000000" E="-0.0000000000" />
+  </potential_pair>
+ </per_pair_data>
+ <per_pair_data type1="2" type2="3">
+  
+  <potential_pair num_points="12" y1="1.e50" yn="0.0">
+   <point r="1.1000000000" E="117.9418548961" />
+   <point r="1.2000000000" E="85.0563977013" />
+   <point r="1.3000000000" E="56.5715250194" />
+   <point r="1.4000000000" E="34.0109987993" />
+   <point r="1.5000000000" E="17.9971771650" />
+   <point r="1.6000000000" E="8.1331403613" />
+   <point r="1.7000000000" E="2.9573146251" />
+   <point r="1.8000000000" E="0.7431570067" />
+   <point r="1.9000000000" E="0.0776512547" />
+   <point r="2.0000000000" E="-0.0000000000" />
+   <point r="2.1000000000" E="-0.0000000000" />
+   <point r="2.2000000000" E="-0.0000000000" />
+  </potential_pair>
+ </per_pair_data>
+ <per_pair_data type1="3" type2="3">
+  
+  <potential_pair num_points="12" y1="1.e50" yn="0.0">
+   <point r="1.1000000000" E="142.0211335876" />
+   <point r="1.2000000000" E="101.7877771449" />
+   <point r="1.3000000000" E="67.1841891413" />
+   <point r="1.4000000000" E="40.1356769607" />
+   <point r="1.5000000000" E="21.1617102950" />
+   <point r="1.6000000000" E="9.5981121054" />
+   <point r="1.7000000000" E="3.5560095042" />
+   <point r="1.8000000000" E="0.9419360121" />
+   <point r="1.9000000000" E="0.1162692729" />
+   <point r="2.0000000000" E="0.0000000000" />
+   <point r="2.1000000000" E="-0.0000000000" />
+   <point r="2.2000000000" E="-0.0000000000" />
+  </potential_pair>
+ </per_pair_data>
+</Glue_params>
+</pairpot>

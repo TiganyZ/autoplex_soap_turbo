@@ -309,6 +309,22 @@ def test_quips_NONE_sentinel_is_not_treated_as_a_missing_target(tmp_path):
     )
 
 
+def test_the_local_property_fits_not_fitted_targets_are_not_missing_targets(tmp_path):
+    # The log of the first gst_mbd_nl fit on Triton, which this check failed.
+    from autoplex_soap_turbo.fitting.dipole_gap import NOT_FITTED, _check_targets_were_found
+
+    log = (
+        f"Number of target energies (property name: {NOT_FITTED}) found: 0\n"
+        "Number of target local_properties (property name: REF_mbd_nl_alpha_ratio) found: 43314\n"
+        f"Number of target forces (property name: {NOT_FITTED}) found: 0\n"
+    )
+    _check_targets_were_found(
+        log, [f"energy_parameter_name={NOT_FITTED}", f"force_parameter_name={NOT_FITTED}",
+              "local_property_parameter_name=REF_mbd_nl_alpha_ratio"],
+        tmp_path / "log",
+    )
+
+
 def test_a_prediction_hoisted_onto_the_calculator_is_still_found():
     """ASE treats `dipole` as a calculator result and moves it out of info."""
     import numpy as np

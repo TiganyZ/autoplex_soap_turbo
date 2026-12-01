@@ -89,6 +89,9 @@ class TurbogapMDSettings:
 
     potential_file: str | Path | None = None
     dipole_potential_file: str | Path | None = None
+    #: Local-property GAP XMLs by turboGAP label, put into the energy model's
+    #: soap_turbo blocks; ``hirshfeld_v`` feeds vdw_type ts/mbd.
+    local_property_files: dict = field(default_factory=dict)
     species_list: list[str] = field(default_factory=list)
     keywords: dict = field(default_factory=dict)
     n_samples: int = 20
@@ -136,6 +139,7 @@ def prepare_md_directory(
         energy_gap=settings.potential_file,
         species_list=settings.species_list,
         dipole_gap=settings.dipole_potential_file,
+        local_property_gaps=getattr(settings, "local_property_files", None),
     )
     if isolated_atom_energies is None:
         isolated_atom_energies = built["isolated_atom_energies"]
@@ -276,7 +280,7 @@ _MODEL_INFO_KEYS = (
 )
 
 #: The same, per atom.
-_MODEL_ARRAY_KEYS = ("forces", "local_energy", "core_electron_be")
+_MODEL_ARRAY_KEYS = ("forces", "local_energy", "core_electron_be", "hirshfeld_v")
 
 #: Per-atom arrays turboGAP writes for its own bookkeeping, which nothing
 #: downstream wants and which QUIP cannot even read back.
@@ -493,6 +497,7 @@ def sample_structures(
             settings = TurbogapMDSettings(
                 potential_file=md_settings.potential_file,
                 dipole_potential_file=md_settings.dipole_potential_file,
+                local_property_files=md_settings.local_property_files,
                 species_list=md_settings.species_list,
                 keywords=md_settings.keywords,
                 n_samples=n_samples,

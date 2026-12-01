@@ -103,6 +103,32 @@ _FORCE_BLOCK_RE = re.compile(
 )
 
 
+#: The per-atom table VASP's Tkatchenko-Scheffler code (IVDW=20/21) prints;
+#: its last column, RELVOL, is the Hirshfeld volume ratio V_eff/V_free.
+_TS_TABLE_HEADER = "Parameters of vdW forcefield:"
+
+
+def parse_vasp_hirshfeld(text: str, n_atoms: int) -> np.ndarray | None:
+    """Per-atom RELVOL from the last TS table of an OUTCAR, in POSCAR order.
+
+    None when there is no table (IVDW unset). A table of the wrong length is an
+    error rather than a short array: the rows are matched to atoms by position.
+    """
+    start = text.rfind(_TS_TABLE_HEADER)
+    if start < 0:
+        return None
+    # Header line, two column-title lines, then a rule.
+    rows = []
+    for line in text[start:].splitlines()[4:]:
+        parts = line.split()
+        if len(parts) != 5:
+            break
+        rows.append(_to_float(parts[4]))
+    if len(rows) != n_atoms:
+        raise ValueError(f"TS table has {len(rows)} rows for {n_atoms} atoms")
+    return np.asarray(rows, dtype=float)
+
+
 def _to_float(text: str) -> float:
     """Parse a Fortran-formatted float, which may use D for the exponent."""
     return float(text.replace("D", "E").replace("d", "e"))
@@ -602,6 +628,22 @@ def energy_forces_for_job(
         forces=result.forces if result.has_forces else parsed.forces,
         source=result.source if result.has_energy else parsed.source,
     )
+
+
+def hirshfeld_for_job(output, n_atoms: int, calc_dir: str | Path | None = None) -> np.ndarray:
+    """The Hirshfeld volume ratios of a finished VASP job, read from its OUTCAR.
+
+    The task document does not carry them, so this reads the calculation
+    directory and must run on the machine that holds it.
+    """
+    directory = _directory_from_output(output, calc_dir)
+    if directory is None:
+        raise ValueError("no directory to read the Hirshfeld volumes from")
+    path = find_vasp_output(directory)
+    volumes = parse_vasp_hirshfeld(_read_text(path), n_atoms)
+    if volumes is None:
+        raise ValueError(f"no TS table in {path}; was IVDW set?")
+    return volumes
 
 
 def _energy_forces_from_task_output(output) -> VaspEnergyForces | None:

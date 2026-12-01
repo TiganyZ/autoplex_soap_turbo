@@ -20,6 +20,10 @@ python workflows/<name>/run.py              # submit
 | `ethanol`, `water_ladder` | dipole on a frozen potential (Mode B) | FHI-aims | a ladder of growing clusters |
 | `lico_dipole` | dipole on a frozen potential (Mode B) | VASP | GCMC |
 | `lico` | periodic energy, forces, virials | VASP | turboGAP MD, or hybrid MC/MD |
+| `gst_vdw` | periodic energy, forces, virials, and a Hirshfeld-volume GAP for turboGAP's TS/MBD dispersion | VASP (PBE + RELVOL) | turboGAP PBE+TS NPT MD |
+| `gst_mbd_nl` | the two MBD-NL ratio GAPs (VV alpha and C6 over the free atom) for turboGAP's `mbd-nl`, on a frozen energy GAP | FHI-aims (PBE+MBD-NL, `xml_file`) | turboGAP MD with the frozen energy GAP |
+| `carbon_mbd_nl` | the same for carbon, on the carbon GAP of turboGAP's test data; no seed | FHI-aims (PBE+MBD-NL, tight) | turboGAP MD with the frozen energy GAP |
+| `phosphorus_mbd_nl` | the same for phosphorus, on the phosphorus GAP of turboGAP's test data; no seed | FHI-aims (PBE+MBD-NL, light) | turboGAP MD with the frozen energy GAP |
 | `vasp_iterative` | energy and forces | VASP | autoplex RSS |
 | `lifco_mad`, `sei_response` | nothing: one labelling pass over given frames | VASP or FHI-aims | none |
 | `grace_finetune` | a GRACE fine-tune on a GPU worker | given labels | none |

@@ -3,19 +3,21 @@
 #
 #     bash setup/build_quip.sh --work-dir /scratch/... --modules gcc,openblas
 #
-# This gives you a gap_fit that can fit soap_turbo descriptors, which is what
-# the turboGAP half of the workflow needs.
+# The source is TiganyZ/QUIP, branch turbogap-soap-turbo: libAtoms/QUIP's
+# dipole branch with GAP from TiganyZ/GAP (turbogap-soap-turbo), whose
+# soap_turbo is TiganyZ/soap_turbo at the commit turboGAP pins. gap_fit then
+# computes the soap_turbo descriptor with the code turboGAP runs -- including
+# basis=poly3operator, which libAtoms' soap_turbo does not have -- and keeps
+# dipole fitting (dipole_parameter_name).
 #
-# It does NOT give you dipole fitting. `gap_fit dipole_parameter_name=...` is
-# not in libAtoms/QUIP; the water dipole workflow needs a QUIP build that has
-# it. If you already have such a build -- as on Triton, under
-# /scratch/elec/sumo -- do not run this script at all. Point machines.conf at it:
+# When turboGAP moves its soap_turbo pin, move the GAP branch's submodule to
+# the same commit and SOAP_TURBO_COMMIT below with it.
+#
+# A machine with a gap_fit of its own can skip this build:
 #
 #     machine triton ... gap_fit_env=/path/to/env.sh
 #
-# where env.sh puts that gap_fit on PATH. setup_all_machines.sh then skips this
-# build entirely. The check at the end of this script tells you which kind of
-# gap_fit you ended up with.
+# The checks at the end say which kind of gap_fit you ended up with.
 
 set -euo pipefail
 
@@ -23,7 +25,10 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 # shellcheck source=lib/common.sh
 source "$SCRIPT_DIR/lib/common.sh"
 
-QUIP_URL="https://github.com/libAtoms/QUIP.git"
+QUIP_URL="https://github.com/TiganyZ/QUIP.git"
+QUIP_BRANCH="turbogap-soap-turbo"
+# TiganyZ/soap_turbo, as pinned by turboGAP master (src/soap_turbo).
+SOAP_TURBO_COMMIT="412b301406507ee8e1d96a1c9efc6a524b95f423"
 
 # A real descriptor probe. `gap_fit --help` lists gap_fit's own options and
 # never the descriptor types, so grepping it for soap_turbo answers a different
@@ -31,6 +36,7 @@ QUIP_URL="https://github.com/libAtoms/QUIP.git"
 # directions. A build without soap_turbo aborts with "failed to parse gap
 # string"; one with it gets past parsing and fails later, on the data.
 probe_soap_turbo() {
+    local basis="${1:-poly3}"
     local probe_dir
     probe_dir=$(mktemp -d) || return 2
     printf '2\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 REF_energy=0.0\nH 0 0 0\nH 0 0 0.8\n' \
@@ -42,15 +48,23 @@ probe_soap_turbo() {
         "gap={soap_turbo rcut_hard=3.0 rcut_soft=2.5 l_max=4 alpha_max={{4}} \
 atom_sigma_r={{0.5}} atom_sigma_t={{0.5}} atom_sigma_r_scaling={{0.0}} \
 atom_sigma_t_scaling={{0.0}} amplitude_scaling={{1.0}} central_weight={{1.0}} \
-basis=poly3 scaling_mode=polynomial radial_enhancement=1 nf=4.0 zeta=4 \
+basis=$basis scaling_mode=polynomial radial_enhancement=1 nf=4.0 zeta=4 \
 delta=1.0 f0=0.0 covariance_type=dot_product n_sparse=2 \
 sparse_method=cur_points n_species=1 species_Z={{1}} add_species=F \
 central_index=1}" \
         default_sigma="{0.1 0.1 0.1 0.1}" \
         gp_file=probe.xml e0={H:0.0} energy_parameter_name=REF_energy 2>&1)
+    local status=$?
+    local fitted=0
+    [ -s "$probe_dir/probe.xml" ] && fitted=1
     rm -rf "$probe_dir"
 
     grep -qi "failed to parse gap string" <<< "$output" && return 1
+    # Any soap_turbo parses the basis name; only one that has the basis gets
+    # through computing the descriptor and writes the potential.
+    if [ "$basis" != "poly3" ] && { [ "$status" -ne 0 ] || [ "$fitted" -ne 1 ]; }; then
+        return 1
+    fi
     return 0
 }
 
@@ -90,16 +104,28 @@ fi
 
 # ------------------------------------------------------------------ source --
 if [ -d "$src_dir/.git" ]; then
-    log "updating $src_dir"
-    git -C "$src_dir" fetch --quiet --recurse-submodules || warn "fetch failed; building the checkout as it stands"
+    log "updating $src_dir to $QUIP_BRANCH"
+    git -C "$src_dir" remote set-url origin "$QUIP_URL"
+    git -C "$src_dir" fetch --quiet origin "$QUIP_BRANCH" || warn "fetch failed; building the checkout as it stands"
+    git -C "$src_dir" checkout --quiet -B "$QUIP_BRANCH" "origin/$QUIP_BRANCH" \
+        || die "could not check out $QUIP_BRANCH in $src_dir"
+    # The submodule URLs changed with the branch; sync before updating.
+    git -C "$src_dir" submodule sync --recursive --quiet
     git -C "$src_dir" submodule update --init --recursive --quiet
 else
-    log "cloning QUIP into $src_dir"
+    log "cloning QUIP ($QUIP_BRANCH) into $src_dir"
     mkdir -p "$(dirname "$src_dir")"
     # GAP and soap_turbo are submodules; without --recursive the fitting code is
     # simply absent and the build quietly produces a QUIP that cannot fit.
-    git clone --recursive "$QUIP_URL" "$src_dir"
+    git clone --recursive --branch "$QUIP_BRANCH" "$QUIP_URL" "$src_dir"
 fi
+
+soap_turbo_head=$(git -C "$src_dir/src/GAP/soap_turbo" rev-parse HEAD)
+[ "$soap_turbo_head" = "$SOAP_TURBO_COMMIT" ] || die "src/GAP/soap_turbo is at $soap_turbo_head, not
+$SOAP_TURBO_COMMIT (turboGAP's pin). gap_fit would fit a descriptor turboGAP does not compute."
+grep -q poly3operator "$src_dir/src/GAP/soap_turbo/src/soap_turbo.f90" \
+    || die "src/GAP/soap_turbo has no poly3operator basis; it is not TiganyZ/soap_turbo"
+ok "soap_turbo at $SOAP_TURBO_COMMIT (TiganyZ/soap_turbo, turboGAP's pin)"
 
 # ------------------------------------------------------------------- build --
 cd "$src_dir"
@@ -166,6 +192,11 @@ make Programs || die "the QUIP programs failed to build"
 make gap_programs || warn "gap_programs failed: gap_fit may be missing"
 
 mkdir -p "$bin_dir"
+{
+    echo "quip       $(git -C "$src_dir" rev-parse HEAD) ($QUIP_URL $QUIP_BRANCH)"
+    echo "GAP        $(git -C "$src_dir/src/GAP" rev-parse HEAD)"
+    echo "soap_turbo $(git -C "$src_dir/src/GAP/soap_turbo" rev-parse HEAD)"
+} > "$bin_dir/VERSIONS"
 for prog in gap_fit quip; do
     found="$src_dir/build/$QUIP_ARCH/$prog"
     if [ -x "$found" ]; then
@@ -186,8 +217,11 @@ help_text=$(gap_fit --help 2>&1 || true)
 
 # `gap_fit --help` lists gap_fit's own options, never the descriptor types, so
 # it cannot answer this. Ask the descriptor parser instead.
-if probe_soap_turbo; then
-    ok "soap_turbo descriptors: supported"
+if probe_soap_turbo poly3operator; then
+    ok "soap_turbo descriptors with turboGAP's basis=poly3operator: supported"
+elif probe_soap_turbo; then
+    die "this gap_fit fits soap_turbo but not basis=poly3operator, so it is not
+      linked against TiganyZ/soap_turbo. Rebuild with --clean."
 else
     warn "this gap_fit cannot parse a soap_turbo descriptor. The turboGAP
       workflow needs it. Check that HAVE_SOAP_TURBO survived in
@@ -198,9 +232,5 @@ if grep -qi 'dipole_parameter_name' <<< "$help_text"; then
     ok "dipole fitting: supported"
 else
     warn "this gap_fit has no 'dipole_parameter_name', so it cannot fit dipole
-      models. That option is not in libAtoms/QUIP. The water dipole workflow
-      will refuse to run against this binary.
-
-      Point config/machines.conf at a build that has it:
-          machine <name> ... gap_fit_env=/path/to/env.sh"
+      models; $QUIP_BRANCH should have it. Rebuild with --clean."
 fi

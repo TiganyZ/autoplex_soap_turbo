@@ -73,13 +73,29 @@ def _read_yaml(path: Path) -> dict:
     return data
 
 
+#: soap_turbo radial bases turboGAP's soap_turbo has and the autoplex fork's
+#: settings model does not list. poly3operator needs a gap_fit linked against
+#: that soap_turbo; with QUIP's own copy gap_fit aborts on the name.
+UNLISTED_SOAP_TURBO_BASES = ("poly3operator",)
+
+
 def _gap_settings(data: dict | None):
     """Rebuild the GAP settings from an inlined hyperparameters mapping."""
     if not data:
         return None
     from autoplex.settings import MLIPHypers  # noqa: PLC0415
 
-    return MLIPHypers(**data).GAP
+    soap = (data.get("GAP") or {}).get("soap_turbo") or {}
+    basis = soap.get("basis")
+    if basis not in UNLISTED_SOAP_TURBO_BASES:
+        return MLIPHypers(**data).GAP
+
+    # Validate with a listed basis, then restore the real one past the
+    # validator; model_dump reads __dict__, so the descriptor string carries it.
+    stand_in = {**data, "GAP": {**data["GAP"], "soap_turbo": {**soap, "basis": "poly3"}}}
+    gap = MLIPHypers(**stand_in).GAP
+    gap.soap_turbo.__dict__["basis"] = basis
+    return gap
 
 
 @dataclass
@@ -341,6 +357,10 @@ class SamplingSettings(WorkerSettings):
     md: dict = field(default_factory=dict)
     discard_initial: int = 2
     timeout: int | None = None
+
+    #: Config types a sampling run may start from; empty means any training
+    #: frame, which in a mixed dataset can be a dimer.
+    start_config_types: list[str] = field(default_factory=list)
 
     #: Grand-canonical Monte-Carlo settings, used only when ``method`` is
     #: ``gcmc``. Written verbatim into turboGAP's input, so the syntax is
@@ -1178,9 +1198,7 @@ class TrainingConfig:
 
     def _gap_from_file(self, filename: str):
         """Fallback for a run built and executed on the same machine."""
-        from autoplex.settings import MLIPHypers  # noqa: PLC0415
-
-        return MLIPHypers.from_file(self.resolve(filename)).GAP
+        return _gap_settings(_read_yaml(self.resolve(filename)))
 
     def as_dict(self) -> dict[str, Any]:
         """A serialisable copy, for recording in the job output."""

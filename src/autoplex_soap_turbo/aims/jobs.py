@@ -19,16 +19,17 @@ from pathlib import Path
 from ase import Atoms
 from jobflow import Flow, Response, job
 
+from autoplex_soap_turbo.aims import mbd_nl
 from autoplex_soap_turbo.aims.parse import energy_forces_for_job, response_for_job
-from autoplex_soap_turbo.fitting.energy_gap import ENERGY_KEY, FORCES_KEY
-from autoplex_soap_turbo.payload import frames_from_payload, frames_to_payload
 from autoplex_soap_turbo.data.dataset import (
+    CANONICAL_UNITS,
     DIPOLE_KEY,
     POLARIZABILITY_KEY,
     UNITS_MARKER,
-    CANONICAL_UNITS,
     write_dataset,
 )
+from autoplex_soap_turbo.fitting.energy_gap import ENERGY_KEY, FORCES_KEY
+from autoplex_soap_turbo.payload import frames_from_payload, frames_to_payload
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +148,11 @@ class AimsDipoleSettings:
     #: Python, and it would otherwise fall back to the worker's default node.
     batch_resources: dict = field(default_factory=dict)
 
+    #: ``dipole`` (DFPT field response) or ``mbd_nl`` (PBE+MBD-NL single point
+    #: writing the VV polarizabilities, :mod:`.mbd_nl`). Picks the defaults
+    #: ``user_params`` is merged over.
+    calculation: str = "dipole"
+
     def as_dict(self) -> dict:
         """A plain-dict form, because jobflow serialises a job's arguments.
 
@@ -166,6 +172,11 @@ class AimsDipoleSettings:
 
     def merged_params(self) -> dict:
         """The control.in settings actually used."""
+        if self.calculation == "mbd_nl":
+            return mbd_nl.merged_params(self.user_params)
+        if self.calculation != "dipole":
+            raise ValueError(f"unknown FHI-aims calculation {self.calculation!r}: "
+                             "'dipole' or 'mbd_nl'")
         params = dict(DEFAULT_RESPONSE_PARAMS)
         params.update(self.user_params)
 
@@ -502,6 +513,39 @@ def _to_pymatgen(atoms: Atoms, molecular: bool):
     return adaptor.get_molecule(atoms)
 
 
+def _calculation_jobs(structures: list[Atoms], settings: AimsDipoleSettings,
+                      own_params: list[dict] | None = None) -> tuple[list, list]:
+    """One :func:`run_aims_with_restarts` job per structure, each sized to it.
+
+    ``own_params`` adds control.in settings per structure (a k-grid, say) over
+    ``settings.user_params``.
+    """
+    jobs, outputs = [], []
+    for index, atoms in enumerate(structures):
+        own = settings
+        if own_params is not None:
+            own = AimsDipoleSettings.from_dict(
+                {**settings.as_dict(), "user_params": {**settings.user_params, **own_params[index]}})
+        calculation = run_aims_with_restarts(
+            _to_pymatgen(atoms, settings.molecular),
+            settings=own.as_dict(),
+            name=f"{settings.name_prefix} {index}",
+            index=index,
+        )
+        calculation.name = f"{settings.name_prefix} {index}"
+        # Sized here, where the structure is, rather than once for the batch:
+        # these frames differ by an order of magnitude in atom count.
+        resources = resources_for(len(atoms), settings.resource_tiers)
+        if resources:
+            logger.info(
+                "%s: %d atoms -> %s", calculation.name, len(atoms), resources
+            )
+            _pin(calculation, settings, resources)
+        jobs.append(calculation)
+        outputs.append(calculation.output)
+    return jobs, outputs
+
+
 @job
 def aims_dipole_calculations(
     structures,
@@ -524,25 +568,7 @@ def aims_dipole_calculations(
     if not structures:
         raise ValueError("no structures to calculate")
 
-    jobs, outputs = [], []
-    for index, atoms in enumerate(structures):
-        calculation = run_aims_with_restarts(
-            _to_pymatgen(atoms, settings.molecular),
-            settings=settings.as_dict(),
-            name=f"{settings.name_prefix} {index}",
-            index=index,
-        )
-        calculation.name = f"{settings.name_prefix} {index}"
-        # Sized here, where the structure is, rather than once for the batch:
-        # these frames differ by an order of magnitude in atom count.
-        resources = resources_for(len(atoms), settings.resource_tiers)
-        if resources:
-            logger.info(
-                "%s: %d atoms -> %s", calculation.name, len(atoms), resources
-            )
-            _pin(calculation, settings, resources)
-        jobs.append(calculation)
-        outputs.append(calculation.output)
+    jobs, outputs = _calculation_jobs(structures, settings)
 
     # As a payload, not as Atoms. Everything handed to a job is serialised by
     # jobflow, which asks each argument for `as_dict` -- ASE's Atoms has no such
@@ -696,3 +722,105 @@ def collect_aims_responses(
 def frames_from_result(result: dict) -> list[Atoms]:
     """Rebuild the harvested frames from what :func:`collect_aims_responses` returned."""
     return frames_from_payload(result.get("frames", []))
+
+
+@job
+def aims_mbd_nl_calculations(
+    structures,
+    settings: dict | None = None,
+    kspacing: float = 0.25,
+    gamma_only_min_atoms: int | None = None,
+    free_reference: dict | None = None,
+    require_all: bool = False,
+):
+    """One FHI-aims PBE+MBD-NL single point per periodic structure, then the ratios.
+
+    Each structure gets its own k-grid (:func:`.mbd_nl.k_grid`). Returns a
+    :class:`~jobflow.Response` whose replacement ends in
+    :func:`collect_aims_mbd_nl`, so this job's output is the labelled frames.
+    """
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+
+    settings = AimsDipoleSettings.from_dict(settings)
+    if settings.calculation != "mbd_nl":
+        raise ValueError(f"settings.calculation is {settings.calculation!r}, not 'mbd_nl'")
+    if settings.molecular:
+        raise ValueError("MBD-NL ratios are computed for periodic cells; set molecular false")
+    structures = as_atoms(structures)
+    if not structures:
+        raise ValueError("no structures to calculate")
+
+    grids = [{"k_grid": mbd_nl.k_grid(atoms, kspacing, gamma_only_min_atoms)}
+             for atoms in structures]
+    jobs, outputs = _calculation_jobs(structures, settings, grids)
+    harvest = collect_aims_mbd_nl(outputs, frames_to_payload(structures),
+                                  free_reference=free_reference, require_all=require_all)
+    if settings.resource_tiers:
+        _pin(harvest, settings, settings.batch_resources)
+    jobs.append(harvest)
+    return Response(replace=Flow(jobs, output=harvest.output, name="aims mbd-nl batch"))
+
+
+@job(data="frames")
+def collect_aims_mbd_nl(
+    aims_outputs: list,
+    structures,
+    free_reference: dict | None = None,
+    require_all: bool = False,
+) -> dict:
+    """Attach each run's VV ratios (:func:`.mbd_nl.label_frame`) to its structure.
+
+    A structure whose run did not converge, or whose ``aims.xml`` cannot be
+    read, is left out with a reason, unless ``require_all``.
+    """
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+
+    structures = as_atoms(structures)
+    if len(aims_outputs) != len(structures):
+        raise ValueError(f"{len(aims_outputs)} FHI-aims outputs for {len(structures)} structures")
+
+    harvested, failures, n_unconverged = [], [], 0
+    for index, (output, atoms) in enumerate(zip(aims_outputs, structures, strict=True)):
+        if isinstance(output, dict) and output.get("converged") is False:
+            n_unconverged += 1
+            failures.append(f"structure {index}: did not converge in "
+                            f"{output.get('attempts')} attempt(s)")
+            continue
+        # jobflow-remote records dir_name as host:/path.
+        directory = Path(str(output["dir_name"]).split(":", 1)[-1])
+        try:
+            frame = label_frame_from_run(atoms, directory, free_reference)
+        except Exception as exc:  # noqa: BLE001 - one bad frame must not lose the batch
+            failures.append(f"structure {index}: {exc}")
+            continue
+        energetics = energy_forces_for_job(output)
+        if energetics.has_energy:
+            frame.info["aims_total_energy"] = float(energetics.energy)
+        frame.info["aims_dir"] = str(output["dir_name"])
+        harvested.append(frame)
+
+    for message in failures:
+        logger.warning("no MBD-NL ratios harvested: %s", message)
+    if require_all and failures:
+        raise RuntimeError(f"{len(failures)} of {len(structures)} FHI-aims MBD-NL runs gave "
+                           "no ratios:\n  " + "\n  ".join(failures))
+    if not harvested:
+        raise RuntimeError("none of the FHI-aims runs gave MBD-NL ratios. Check that "
+                           "many_body_dispersion_nl and xml_file reached control.in.")
+    return {
+        "n_structures": len(structures),
+        "n_harvested": len(harvested),
+        "n_unconverged": n_unconverged,
+        "n_failed": len(failures),
+        "failures": failures,
+        "free_reference": "given" if free_reference else "the run's own free atoms",
+        "frames": frames_to_payload(harvested),
+    }
+
+
+def label_frame_from_run(atoms: Atoms, directory: Path, free_reference: dict | None) -> Atoms:
+    """The frame with the ratios read from ``directory/aims.xml``."""
+    xml = directory / mbd_nl.XML_FILE
+    if not xml.is_file():
+        raise FileNotFoundError(f"no {mbd_nl.XML_FILE} in {directory}")
+    return mbd_nl.label_frame(atoms, mbd_nl.read_vv(xml), free_reference)

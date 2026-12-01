@@ -1,0 +1,132 @@
+# Ge-Sb-Te: a PBE energy/force GAP (poly3operator soap_turbo) and a GAP for each
+# atom's Hirshfeld volume ratio, so turboGAP can add Tkatchenko-Scheffler (or
+# MBD) dispersion. Loop: fit both -> TS NPT melt-quench MD -> FPS -> VASP PBE
+# statics with RELVOL -> merge. README.md has the machines and the checks.
+
+name: gst_vdw
+species_list: [Ge, Sb, Te]
+iterations: 4
+
+dataset:
+  # python data/make_seed.py GST_dataset.zip
+  initial: data/seed.xyz
+  train_fraction: 0.9
+  seed: 0
+  # 6562 frames is ~200 MB as a payload: read on the runner's own worker.
+  load_worker: alto_worker
+
+vasp:
+  worker: roihu_cpu_vasp
+  exec_config: roihu_vasp_config
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 1, time: "00:15:00"}
+  resource_tiers:
+    - max_atoms: 30
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 32, time: "01:00:00"}
+    # 180 atoms, 2x2x2 k at 400 eV: 9 min on 384 cores (measured); 360 atoms ~1 h.
+    - max_atoms: 200
+      resources: {account: project_2003566, partition: medium, nodes: 1,
+                  ntasks_per_node: 384, time: "00:45:00"}
+    - max_atoms: null
+      resources: {account: project_2003566, partition: medium, nodes: 1,
+                  ntasks_per_node: 384, time: "03:00:00"}
+  # Must reproduce the seed's PBE labels: the relabel gate (hirshfeld) checks
+  # it. From the calibration run (README.md "VASP settings"): on a 180-atom seed
+  # cell these reproduce the label to 0.08 meV/atom and 2e-4 eV/A. Ge_d is off by
+  # 44 meV/atom, Gamma alone by 8.
+  user_incar_settings:
+    GGA: PE
+    PREC: Accurate
+    ENCUT: 400
+    KSPACING: 0.25
+    KGAMMA: true
+    ISMEAR: 0
+    SIGMA: 0.1
+    ALGO: Fast
+    EDIFF: 1.0e-6
+    LREAL: false
+    ADDGRID: false
+    NCORE: 8
+    # Every cell up to ~25 A gets >= 8 k-points at KSPACING 0.25 with ISYM 0;
+    # drop this for a larger one.
+    KPAR: 8
+  user_potcar_settings: {Ge: Ge, Sb: Sb, Te: Te}
+
+fit:
+  worker: triton_gapfit
+  exec_config: triton_gapfit_soapturbo_config
+  # The full set is 2.1M force components x ~10k sparse points: ~175 GB.
+  resources: {account: sumo, partition: sumo, nodes: 1, ntasks: 8,
+              cpus_per_task: 6, mem: "1500G", time: "2-00:00:00"}
+  hyperparameters_file: gap_hypers.yaml
+  num_processes: 6
+  mpi_ranks: 8
+  default_sigma: [0.001, 0.1, 0.05, 0.1]
+  fit_virials: true
+  e0: {Ge: 0.0, Sb: 0.0, Te: 0.0}
+  openmp_chunk_size: 10000
+  gap_file_name: gst.xml
+  # python data/extract_core_pot.py soap_turbo_pot_v8_3.xml
+  core_param_file: data/GST_core_pot.xml
+  core_ip_args: "{IP Glue}"
+
+hirshfeld:
+  enabled: true
+  # Seed frames relabelled for volumes, per config type: ~110 frames, ~15k atoms.
+  seed_frames: {meltquench2: 3, meltquench3: 3, meltquench3_2: 3, meltquench4: 3,
+                meltquench4_2: 3, meltquench5: 3, meltquench6: 3, meltquench7: 3,
+                meltquench8: 3, meltquench9: 3, mix: 4, liquid: 4, anneal: 4,
+                relax: 4, NPT: 4, tern: 16, bina: 16, mono: 16, dimer: 8, trimer: 8}
+  zeta: 4
+  delta: 0.1
+  n_sparse: 1500
+  # VASP's ratios in a-GST span only 0.985-1.005: resolve that spread.
+  sigma: 0.001
+  vdw_radius: 1.1
+  max_relabel_rmse_mev: 3.0
+  max_relabel_force_rmse: 0.05
+
+sampling:
+  worker: roihu_cpu_turbogap
+  exec_config: roihu_turbogap_master_config
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 1, cpus_per_task: 16, time: "12:00:00"}
+  method: turbogap_md
+  # Bulk amorphous and liquid cells only; never a dimer.
+  start_config_types: [meltquench2, meltquench3, meltquench4, meltquench5,
+                       meltquench6, meltquench7, meltquench8, meltquench9, relax, anneal]
+  n_candidates: 100
+  discard_initial: 10
+  md:
+    # 20 ps quench from the melt at 0 bar under PBE+TS.
+    md_nsteps: 40000
+    md_step: 0.5
+    thermostat: bussi
+    tau_t: 100.0
+    t_beg: 1000.0
+    t_end: 300.0
+    barostat: berendsen
+    barostat_sym: isotropic
+    p_beg: 0.0
+    p_end: 0.0
+    tau_p: 1000.0
+    write_xyz: 400
+    vdw_type: ts
+    vdw_sr: 0.94
+    vdw_d: 20.0
+    vdw_rcut: 20.0
+    vdw_buffer: 1.0
+    # Free-atom TS references in eV*A^6, A, A^3 (turboGAP's units, not the bohr
+    # ones its keyword list gives): VASP 6.6.1's VDW_C6AU, VDW_R0AU, VDW_ALPHA for
+    # Ge, Sb, Te. With them and VASP's RELVOL, a direct TS sum gives VASP's Edisp
+    # to 0.007 meV/atom on a 180-atom a-GST cell.
+    vdw_c6_ref: 211.5245 274.4572 236.6207
+    vdw_r0_ref: 2.21990 2.26012 2.22995
+    vdw_alpha0_ref: 6.07557 6.47123 5.57915
+
+selection:
+  method: fps
+  n_select: 12
+  min_separation: 2.0
+  max_atoms: 400

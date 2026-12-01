@@ -188,3 +188,18 @@ def test_every_worker_sanitizes_its_command_output(render_config):
     assert rendered["workers"], "no workers were generated"
     for name, worker in rendered["workers"].items():
         assert worker.get("sanitize_command") is True, f"{name} does not sanitize"
+
+
+def test_job_directories_follow_run_dir_when_it_is_set(render_config):
+    config = machines_config()
+    config["mongodb"] = {
+        "host": "h", "port": "1", "database": "d",
+        "username": "u", "password": "p", "auth_source": "",
+    }
+    default = yaml.safe_load(render_config.render_project(config, ""))
+    assert default["workers"]["cluster_aims"]["work_dir"] == "/scratch/test/run/aims"
+
+    config["machines"][0]["run_dir"] = "/scratch/other/runs/"
+    moved = yaml.safe_load(render_config.render_project(config, ""))
+    assert moved["workers"]["cluster_aims"]["work_dir"] == "/scratch/other/runs/aims"
+    assert moved["workers"]["cluster_worker"]["work_dir"] == "/scratch/other/runs/general"

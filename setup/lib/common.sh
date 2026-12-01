@@ -66,6 +66,7 @@ _machine_default() {
     case "$1" in
         host)           echo "" ;;
         work_dir)       echo "" ;;
+        run_dir)        echo "" ;;   # where job directories go; default <work_dir>/run
         roles)          echo "" ;;
         scheduler)      echo "shell" ;;
         account)        echo "" ;;
@@ -98,7 +99,7 @@ machine() {
     MACHINE_ATTR[$name.__declared__]=1
 
     local key
-    for key in host work_dir roles scheduler account partition python_module \
+    for key in host work_dir run_dir roles scheduler account partition python_module \
                modules max_jobs python_version gap_fit_env turbogap_bin \
                aims_exec_config vasp_cmd; do
         MACHINE_ATTR[$name.$key]="$(_machine_default "$key")"
@@ -283,7 +284,7 @@ dump_machines_json() {
         [ $first_m -eq 1 ] || printf ',\n'
         first_m=0
         printf '    {"name": "%s"' "$name"
-        for key in host work_dir roles scheduler account partition python_module \
+        for key in host work_dir run_dir roles scheduler account partition python_module \
                    modules max_jobs python_version gap_fit_env turbogap_bin \
                    aims_exec_config vasp_cmd; do
             printf ', "%s": "%s"' "$key" "${MACHINE_ATTR[$name.$key]}"

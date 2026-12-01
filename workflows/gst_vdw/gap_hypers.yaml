@@ -1,0 +1,50 @@
+# Ge-Sb-Te energy/force GAP: the soap_turbo_pot_v8_3 descriptors, so a fit of the
+# same data reproduces that potential. Per-species lists follow species_list
+# (Ge, Sb, Te). The Hirshfeld GP reuses soap_turbo below with its own zeta,
+# delta and n_sparse (training.yaml: hirshfeld).
+
+GAP:
+  general:
+    two_body: false
+    three_body: false
+    soap: false
+    distance_2b: true
+    angle_3b: false
+    soap_turbo: true
+    sparse_jitter: 1.0e-8
+
+  distance_2b:
+    cutoff: 5.5
+    cutoff_transition_width: 0.5
+    n_sparse: 20
+    covariance_type: ard_se
+    delta: 1.0
+    theta_uniform: 0.5
+    sparse_method: uniform
+
+  soap_turbo:
+    rcut_hard: 5.5
+    rcut_soft: 5.0
+    l_max: 3
+    alpha_max: 4
+    # Needs the gap_fit linked against turboGAP's soap_turbo (see README).
+    basis: poly3operator
+    scaling_mode: polynomial
+    radial_enhancement: 1
+    atom_sigma_r: 0.5
+    atom_sigma_t: 0.5
+    atom_sigma_r_scaling: 0.0
+    atom_sigma_t_scaling: 0.0
+    amplitude_scaling: 1.0
+    central_weight: 1.0
+    # QUIP switches compression on from the mode alone.
+    compress_mode: trivial
+    zeta: 6
+    covariance_type: dot_product
+    delta: 0.1
+    f0: 0.0
+    sparse_method: cur_points
+    # 0, or gap_fit ignores config_type_n_sparse (autoplex would emit 1000).
+    n_sparse: 0
+    # v8_3's per-type counts, plus meltquench9 like the other melt-quench sets.
+    config_type_n_sparse: "{{dimer:90:trimer:250:mix:450:liquid:450:NPT:150:anneal:300:relax:150:mono:450:bina:300:tern:150:meltquench2:75:meltquench3:75:meltquench4:75:meltquench3_2:75:meltquench4_2:75:meltquench5:75:meltquench6:75:meltquench7:75:meltquench8:75:meltquench9:75}}"

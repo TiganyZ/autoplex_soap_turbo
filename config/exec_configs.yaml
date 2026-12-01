@@ -160,3 +160,32 @@ roihu_turbogap_ir_config:
     module load gcc/15.2.0 openmpi/5.0.10
     module load openblas/0.3.30
     ulimit -s unlimited
+
+# turboGAP master 3053b2c, whose soap_turbo (412b301) is the one the
+# poly3operator gap_fit links: samplers needing poly3operator, local properties
+# or vdW. TURBOGAP_ROOT is where the XML converter is found.
+roihu_turbogap_master_config:
+  modules:
+    - gcc/15.2.0
+    - openmpi/5.0.10
+    - openblas/0.3.30
+  export:
+    TURBOGAP_BIN: "/projappl/project_2006384/turbogap_master_3053b2c/bin/turbogap"
+    TURBOGAP_ROOT: "/projappl/project_2006384/turbogap_master_3053b2c"
+    OMP_NUM_THREADS: 16
+  pre_run: |
+    export CSC_ENV_INIT_NON_INTERACTIVE=yes
+    export LMOD_TERM_WIDTH=80
+    source /etc/profile
+    source ~/.bashrc
+    module load gcc/15.2.0 openmpi/5.0.10
+    module load openblas/0.3.30
+    ulimit -s unlimited
+
+# gap_fit linked against turboGAP's soap_turbo (412b301), so it knows
+# basis=poly3operator and computes the descriptor turboGAP runs. Put in front of
+# the gap_fit the machine's env.sh brings.
+triton_gapfit_soapturbo_config:
+  pre_run: |
+    export PATH="/scratch/elec/sumo/tigany/quip_dipole_soapturbo-412b301/build/linux_x86_64_gfortran_openmpi:$PATH"
+    export LD_LIBRARY_PATH="/scratch/elec/sumo/tigany/scalapack_fpic/build/lib:$LD_LIBRARY_PATH"

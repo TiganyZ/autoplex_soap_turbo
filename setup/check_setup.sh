@@ -35,6 +35,7 @@ problems=0
 # directions. A build without soap_turbo aborts with "failed to parse gap
 # string"; one with it gets past parsing and fails later, on the data.
 probe_soap_turbo() {
+    local basis="${1:-poly3}"
     local probe_dir
     probe_dir=$(mktemp -d) || return 2
     printf '2\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 REF_energy=0.0\nH 0 0 0\nH 0 0 0.8\n' \
@@ -46,15 +47,23 @@ probe_soap_turbo() {
         "gap={soap_turbo rcut_hard=3.0 rcut_soft=2.5 l_max=4 alpha_max={{4}} \
 atom_sigma_r={{0.5}} atom_sigma_t={{0.5}} atom_sigma_r_scaling={{0.0}} \
 atom_sigma_t_scaling={{0.0}} amplitude_scaling={{1.0}} central_weight={{1.0}} \
-basis=poly3 scaling_mode=polynomial radial_enhancement=1 nf=4.0 zeta=4 \
+basis=$basis scaling_mode=polynomial radial_enhancement=1 nf=4.0 zeta=4 \
 delta=1.0 f0=0.0 covariance_type=dot_product n_sparse=2 \
 sparse_method=cur_points n_species=1 species_Z={{1}} add_species=F \
 central_index=1}" \
         default_sigma="{0.1 0.1 0.1 0.1}" \
         gp_file=probe.xml e0={H:0.0} energy_parameter_name=REF_energy 2>&1)
+    local status=$?
+    local fitted=0
+    [ -s "$probe_dir/probe.xml" ] && fitted=1
     rm -rf "$probe_dir"
 
     grep -qi "failed to parse gap string" <<< "$output" && return 1
+    # Any soap_turbo parses the basis name; only one that has the basis gets
+    # through computing the descriptor and writes the potential.
+    if [ "$basis" != "poly3" ] && { [ "$status" -ne 0 ] || [ "$fitted" -ne 1 ]; }; then
+        return 1
+    fi
     return 0
 }
 
@@ -196,6 +205,11 @@ if command -v gap_fit >/dev/null 2>&1; then
         echo "CAPABLE soap_turbo"
     else
         echo "INCAPABLE soap_turbo"
+    fi
+    if probe_soap_turbo poly3operator; then
+        echo "CAPABLE soap_turbo basis=poly3operator (turboGAP's soap_turbo)"
+    else
+        echo "INCAPABLE soap_turbo basis=poly3operator: not linked against TiganyZ/soap_turbo; run setup/build_quip.sh"
     fi
 fi
 REMOTE

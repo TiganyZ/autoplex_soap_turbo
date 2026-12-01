@@ -28,8 +28,11 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from pathlib import Path
+
+from ase.data import chemical_symbols
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +210,30 @@ def normalise_quoting(potential: str | Path) -> int:
     return fixed
 
 
+def drop_empty_sparse_blocks(potential: Path, root: Path) -> list[str]:
+    """Remove blocks whose sparse set is empty, in place; returns their types.
+
+    turboGAP divides by a block's sparse count while reading it, so an empty
+    one aborts the run. autoplex's own version also drops every core_pot block,
+    which has a spline and no sparse set at all, and with it the short-range
+    repulsion; this keeps any block that names no ``alphas_sparse``. ``root``
+    is the directory the block's paths are relative to.
+    """
+    text = potential.read_text()
+    blocks = re.findall(r"gap_beg .*?gap_end\n", text, flags=re.DOTALL)
+    kept, dropped = [], []
+    for block in blocks:
+        match = re.search(r'alphas_sparse\s*=\s*"(.*?)"', block)
+        alphas = root / match.group(1) if match else None
+        if alphas is not None and not any(line.strip() for line in alphas.read_text().splitlines()):
+            dropped.append(block.split()[1])
+        else:
+            kept.append(block)
+    if dropped:
+        potential.write_text("\n".join(kept))
+    return dropped
+
+
 def convert_potential(
     gap_xml: str | Path,
     species_list: list[str],
@@ -221,17 +248,25 @@ def convert_potential(
     """
     from autoplex.fitting.common.turbogap import convert_gap_to_turbogap  # noqa: PLC0415
 
+    from autoplex_soap_turbo.fitting.dipole_gap import compress_files  # noqa: PLC0415
+
     gap_xml = Path(gap_xml).resolve()
     run_dir = Path(run_dir)
     staging = run_dir / f".convert_{name}"
     staging.mkdir(parents=True, exist_ok=True)
+    # The converter copies compress_file from its working directory.
+    for path in compress_files(gap_xml):
+        shutil.copy(path, staging / path.name)
 
     conversion = convert_gap_to_turbogap(
         gap_xml_path=gap_xml,
         species_list=species_list,
         output_dir=staging,
         potential_name=f"{name}.gap",
+        remove_empty_descriptors=False,
     )
+    conversion["dropped_descriptors"] = drop_empty_sparse_blocks(
+        Path(conversion["potential_file"]), staging)
     if conversion.get("dropped_descriptors"):
         logger.info(
             "dropped %d empty descriptor(s) from %s: %s",
@@ -353,12 +388,147 @@ def combine_potentials(
     return output
 
 
+#: Descriptor keys a local-property GP may set differently from the energy GP
+#: it shares a soap_turbo block with. Any other difference means the property
+#: is evaluated on a descriptor it was not fitted on.
+LOCAL_PROPERTY_OWN_KEYS = frozenset(
+    {"n_sparse", "config_type_n_sparse", "zeta", "delta", "sparse_method",
+     "covariance_type", "f0", "add_species"})
+
+
+def _descriptor_fields(text: str) -> dict[str, str]:
+    """``key=value`` pairs of a QUIP descriptor string, braced values kept whole."""
+    return dict(re.findall(r"(\w+)=(\{[^}]*\}|\S+)", text))
+
+
+def soap_turbo_gps(gap_xml: str | Path) -> dict[int, dict]:
+    """Each soap_turbo GP of a GAP XML by central index: fields, sparse file, alphas."""
+    gps = {}
+    for coords in ET.parse(gap_xml).getroot().iter("gpCoordinates"):
+        descriptor = coords.find("descriptor")
+        text = (descriptor.text or "").strip() if descriptor is not None else ""
+        if not text.startswith("soap_turbo"):
+            continue
+        fields = _descriptor_fields(text)
+        gps[int(fields.get("central_index", 1))] = {
+            "fields": fields,
+            "sparse_file": coords.get("sparseX_filename"),
+            "alphas": [float(s.get("alpha")) for s in coords.iter("sparseX")],
+        }
+    return gps
+
+
+def local_property_baseline(gap_xml: str | Path) -> dict[str, float]:
+    """``local_property0`` from the fit's command line, as {symbol: value}."""
+    match = re.search(r"local_property0=\{([^}]*)\}", Path(gap_xml).read_text(errors="replace"))
+    if match is None:
+        raise ValueError(f"{Path(gap_xml).name} records no local_property0; "
+                         "is it a local-property fit?")
+    parts = match.group(1).replace(":", " ").split()
+    return {parts[i]: float(parts[i + 1]) for i in range(0, len(parts), 2)}
+
+
+def _species_of(fields: dict, index: int) -> str:
+    numbers = fields["species_Z"].strip("{}").split()
+    return chemical_symbols[int(numbers[index - 1])]
+
+
+def check_same_descriptor(energy: dict[int, dict], local: dict[int, dict], name: str) -> None:
+    """Refuse a local-property GP whose descriptor differs from the energy GP's."""
+    if set(local) != set(energy):
+        raise ValueError(f"{name} has soap_turbo GPs for central indices {sorted(local)}, "
+                         f"the energy model for {sorted(energy)}")
+    for index, gp in local.items():
+        mine = {k: v for k, v in gp["fields"].items() if k not in LOCAL_PROPERTY_OWN_KEYS}
+        theirs = {k: v for k, v in energy[index]["fields"].items()
+                  if k not in LOCAL_PROPERTY_OWN_KEYS}
+        differing = sorted(k for k in set(mine) | set(theirs) if mine.get(k) != theirs.get(k))
+        if differing:
+            details = ", ".join(f"{k}: {mine.get(k)} vs {theirs.get(k)}" for k in differing)
+            raise ValueError(f"{name}, central index {index}: descriptor differs from the "
+                             f"energy model's in {details}")
+
+
+def _local_property_lines(entries: list[tuple]) -> list[str]:
+    """Block lines for (label, sparse, alphas, zeta, delta, v0) entries, in order."""
+    return [
+        "has_local_properties = .true.",
+        f"n_local_properties = {len(entries)}",
+        "local_property_labels = " + " ".join(f'"{e[0]}"' for e in entries),
+        "local_property_qs = " + " ".join(f'"{e[1]}"' for e in entries),
+        "local_property_alphas = " + " ".join(f'"{e[2]}"' for e in entries),
+        "local_property_zetas = " + " ".join(str(e[3]) for e in entries),
+        "local_property_deltas = " + " ".join(str(e[4]) for e in entries),
+        "local_property_v0s = " + " ".join(f"{e[5]:.10g}" for e in entries),
+    ]
+
+
+def attach_local_properties(potential: Path, energy_xml: str | Path,
+                            local_xmls: dict[str, str | Path]) -> dict[str, int]:
+    """Put fitted local properties into the energy model's soap_turbo blocks.
+
+    turboGAP's own converter takes every block's sparse set from the first GP
+    of the local-property XML, which pairs Sb's and Te's alphas with Ge's
+    descriptors. This pairs them by central index, writes the alphas one per
+    line, and copies the sparse files beside the converted energy model. Each
+    block lists every label, in the order of ``local_xmls``.
+
+    Returns the number of blocks each label went into.
+    """
+    potential, energy_xml = Path(potential), Path(energy_xml)
+    energy = soap_turbo_gps(energy_xml)
+    target = potential.parent
+    prefix = f"{GAP_FILES_DIR}/{target.name}/"
+    blocks: dict[int, list[tuple]] = {}
+    for label, local_xml in local_xmls.items():
+        local_xml = Path(local_xml)
+        local = soap_turbo_gps(local_xml)
+        check_same_descriptor(energy, local, local_xml.name)
+        baseline = local_property_baseline(local_xml)
+        for index, gp in local.items():
+            shutil.copy(local_xml.parent / gp["sparse_file"], target / gp["sparse_file"])
+            alphas = target / f"alphas_{label}_{index}.dat"
+            alphas.write_text("".join(f"{a:.16e}\n" for a in gp["alphas"]))
+            blocks.setdefault(index, []).append(
+                (label, prefix + gp["sparse_file"], prefix + alphas.name, gp["fields"]["zeta"],
+                 gp["fields"]["delta"], baseline[_species_of(gp["fields"], index)]))
+
+    output, kind, central, attached = [], None, None, 0
+    for line in potential.read_text().splitlines():
+        words = line.split()
+        if words[:1] == ["gap_beg"]:
+            kind, central = (words[1] if len(words) > 1 else None), None
+        elif kind == "soap_turbo" and words[:2] == ["central_species", "="]:
+            central = int(words[2])
+        elif kind == "soap_turbo" and words[:1] == ["n_local_properties"]:
+            raise ValueError(f"{potential.name} already carries local properties")
+        elif line.strip() == "gap_end" and kind == "soap_turbo" and central in blocks:
+            output += _local_property_lines(blocks[central])
+            attached += 1
+        output.append(line)
+    if attached != len(blocks):
+        raise ValueError(f"{potential.name}: gave local properties to {attached} soap_turbo "
+                         f"blocks of the {len(blocks)} the property GAPs have GPs for")
+    potential.write_text("\n".join(output) + "\n")
+    counts = {label: sum(label in [e[0] for e in entries] for entries in blocks.values())
+              for label in local_xmls}
+    logger.info("attached %s to the soap_turbo blocks of %s", counts, potential.name)
+    return counts
+
+
+def attach_local_property(potential: Path, energy_xml: str | Path, local_xml: str | Path,
+                          label: str) -> int:
+    """:func:`attach_local_properties` for one label; the number of blocks given it."""
+    return attach_local_properties(potential, energy_xml, {label: local_xml})[label]
+
+
 def build_md_potential(
     run_dir: str | Path,
     energy_gap: str | Path,
     species_list: list[str],
     dipole_gap: str | Path | None = None,
     output_name: str = "md_potential.gap",
+    local_property_gaps: dict[str, str | Path] | None = None,
 ) -> dict:
     """Prepare the potential for one MD sampling run.
 
@@ -400,6 +570,15 @@ def build_md_potential(
             energy_gap, species_list, run_dir, "energy"
         )
         isolated_atom_energies = extract_isolated_atom_energies(energy_gap)
+
+    local_property_blocks = {}
+    if local_property_gaps:
+        if is_turbogap_format(energy_gap):
+            raise ValueError(f"cannot attach {sorted(local_property_gaps)} to an already-"
+                             "converted energy model: the descriptor needs checking against "
+                             "the energy GAP XML")
+        local_property_blocks = attach_local_properties(
+            energy_potential, energy_gap, local_property_gaps)
     converted = [energy_potential]
 
     n_dipole_blocks = 0
@@ -435,6 +614,7 @@ def build_md_potential(
         "potential_file": combined.relative_to(run_dir),
         "isolated_atom_energies": isolated_atom_energies,
         "n_dipole_blocks": n_dipole_blocks,
+        "local_property_blocks": local_property_blocks,
         # What the conversion had to throw away. `core_pot` in here means the
         # model has no short-range repulsive wall, which decides whether a
         # geometry optimiser can be trusted with it -- see

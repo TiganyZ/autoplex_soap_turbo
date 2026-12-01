@@ -199,8 +199,9 @@ def worker_block(machine: dict, role: str | None) -> list[str]:
     lines.append(f"{indent}type: {'local' if is_runner(machine) else 'remote'}")
     lines.append(f"{indent}scheduler_type: {machine['scheduler']}")
 
-    work_dir = machine["work_dir"].rstrip("/")
-    lines.append(f"{indent}work_dir: {work_dir}/run/{role or 'general'}")
+    # Job directories; apart from the install when its filesystem is short of space or inodes.
+    run_dir = (machine.get("run_dir") or f"{machine['work_dir'].rstrip('/')}/run").rstrip("/")
+    lines.append(f"{indent}work_dir: {run_dir}/{role or 'general'}")
 
     if not is_runner(machine):
         lines.append(f"{indent}host: {machine['host']}")

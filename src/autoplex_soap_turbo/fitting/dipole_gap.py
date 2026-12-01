@@ -61,6 +61,10 @@ _TARGETS_FOUND_RE = re.compile(
     r"Number of target (?P<kind>\w+) \(property name: (?P<name>[^)]+)\) found:\s*(?P<count>\d+)"
 )
 
+#: A target name that matches nothing, for a fit that must not pick up an
+#: energy, force or virial sitting in the file. Finding none is the point.
+NOT_FITTED = "_not_fitted_"
+
 
 @dataclass
 class DipoleFitConfig:
@@ -373,7 +377,7 @@ def _check_targets_were_found(log: str, arguments: list[str], log_path: Path) ->
         arg.split("=", 1)[1]
         for arg in arguments
         if arg.split("=", 1)[0].endswith("_parameter_name")
-    } - {"NONE", "none", "None"}
+    } - {"NONE", "none", "None", NOT_FITTED}
     if not requested:
         return
 
@@ -641,7 +645,29 @@ def gap_potential_files(gap_file: str | Path) -> list[Path]:
     pattern = re.compile(re.escape(gap_file.name) + r"\.sparseX\..*")
     return [gap_file, *sorted(
         p for p in gap_file.parent.iterdir() if pattern.fullmatch(p.name)
-    )]
+    ), *compress_files(gap_file)]
+
+
+def compress_files(gap_file: str | Path) -> list[Path]:
+    """The SOAP compression files a soap_turbo descriptor names (``compress_file=``).
+
+    gap_fit, QUIP and turboGAP's converter resolve them against the working
+    directory, so they have to travel beside the XML.
+    """
+    gap_file = Path(gap_file)
+    names = sorted(set(re.findall(r"compress_file=([^\s<>{}\"']+)",
+                                  gap_file.read_text(errors="replace"))))
+    files = []
+    for name in names:
+        if Path(name).name != name:
+            raise ValueError(f"{gap_file.name}: compress_file={name} is not a bare file name; "
+                             "it has to sit beside the XML")
+        path = gap_file.parent / name
+        if not path.is_file():
+            raise FileNotFoundError(f"{gap_file.name} names compress_file={name}, which is not "
+                                    f"in {gap_file.parent}")
+        files.append(path)
+    return files
 
 
 def copy_potential(gap_file: str | Path, destination: str | Path) -> Path:

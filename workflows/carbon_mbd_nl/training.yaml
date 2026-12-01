@@ -1,0 +1,82 @@
+# MBD-NL ratio GAPs for carbon: each atom's VV polarizability and C6 relative to the free
+# atom (mbd_nl_alpha_ratio, mbd_nl_c6_ratio), fitted with gap_fit as local properties on the
+# soap_turbo descriptor of the frozen carbon GAP in turboGAP's test data, for turboGAP's
+# vdw_type = mbd-nl. README.md has the stages and the machines.
+
+name: carbon_mbd_nl
+project: autoplex
+species_list: [C]
+# 0: seed + relabelled structures; 1: + 12 frames from GAP NVT MD of a-C.
+iterations: 2
+
+dataset:
+  # The first submission (1 h tier, vacuum k-points) labelled 21 of data/new_structures.xyz
+  # (python data/make_new_structures.py); python data/split_first_labels.py on the runner
+  # host puts those in seed.xyz and the rest in relabel.xyz. With no labels yet: initial null,
+  # new_structures data/new_structures.xyz.
+  initial: data/seed.xyz
+  new_structures: data/relabel.xyz
+  test_fraction: 0.2
+  seed: 0
+  load_worker: alto_worker
+
+aims:
+  worker: roihu_cpu_aims
+  exec_config: roihu_aims_config
+  resources: {account: project_2006384, partition: small, nodes: 1,
+              ntasks_per_node: 1, time: "00:30:00"}
+  resource_tiers:
+    # 64 tight C atoms on a 4x4x4 grid: 41-55 min on 64 ranks, so 1 h lost several.
+    - max_atoms: 100
+      resources: {account: project_2006384, partition: small, nodes: 1,
+                  ntasks_per_node: 128, mem_per_cpu: 2G, time: "02:00:00"}
+    - max_atoms: null
+      resources: {account: project_2006384, partition: small, nodes: 1,
+                  ntasks_per_node: 128, mem_per_cpu: 2G, time: "01:30:00"}
+  kspacing: 0.25
+  gamma_only_min_atoms: 100
+  # Light C in-solid VV values are 1.5 % (alpha) and 2.3 % (C6) above tight; the free
+  # atoms agree (cp_aims-pbe-mbdnl_free-atom-vv_light-tight).
+  free_reference: tight
+  user_params: {species_dir: tight}
+  max_attempts: 2
+  walltime_margin: 300
+
+fit:
+  worker: triton_gapfit
+  resources: {account: sumo, partition: sumo, nodes: 1, ntasks: 1,
+              cpus_per_task: 14, mem: "48G", time: "04:00:00"}
+  # bash data/copy_energy_gap.sh
+  energy_potential: data/gap_files/carbon.xml
+  zeta: 4
+  # Diamond 0.63, graphite 0.71 (alpha ratio): a spread of several hundredths.
+  delta: 0.1
+  # Below the ~1400 training atoms of iteration 0.
+  n_sparse: 1000
+  sigma: 0.002
+  num_processes: 14
+
+sampling:
+  worker: roihu_cpu_turbogap
+  exec_config: roihu_turbogap_master_config
+  resources: {account: project_2006384, partition: small, nodes: 1,
+              ntasks_per_node: 1, cpus_per_task: 16, time: "02:00:00"}
+  method: turbogap_md
+  start_config_types: [amorphous, liquid]
+  n_candidates: 40
+  discard_initial: 5
+  timeout: 5400
+  md:
+    # NVT: the GAP has no dispersion, so a barostat would pull the density off.
+    md_nsteps: 4000
+    md_step: 1.0
+    thermostat: bussi
+    tau_t: 100.0
+    t_beg: 3000.0
+    t_end: 1000.0
+    write_xyz: 80
+
+selection:
+  method: fps
+  n_select: 12
+  min_separation: 1.1

@@ -77,7 +77,7 @@ machine cluster-cpu \
 | `roles` | what to install and which workers to generate (below) |
 | `scheduler`, `account`, `partition` | `shell` or `slurm`, and the Slurm defaults |
 | `python_module`, `modules` | modules loaded before Python and the builds |
-| `gap_fit_env` | a shell file that puts an existing `gap_fit` on `PATH`; skips building QUIP |
+| `gap_fit_env` | a shell file that puts an existing `gap_fit` on `PATH`; skips building QUIP (see below) |
 | `turbogap_bin` | an existing turboGAP binary; skips building it |
 | `aims_exec_config`, `vasp_cmd` | how FHI-aims and VASP are launched |
 
@@ -92,9 +92,15 @@ machine cluster-cpu \
 Dashes in a machine name become underscores in its worker names. Settings files
 refer to workers by these names.
 
-**Dipole fits need a `gap_fit` with `dipole_parameter_name`.** Stock QUIP does
-not have it. Point `gap_fit_env` at a build that does. The workflow refuses to
-fit dipoles with a `gap_fit` that lacks the option.
+**gap_fit is built from a QUIP branch that uses turboGAP's soap_turbo.**
+`setup/build_quip.sh` builds TiganyZ/QUIP `turbogap-soap-turbo`: libAtoms/QUIP's
+dipole branch, with GAP from TiganyZ/GAP `turbogap-soap-turbo`, whose soap_turbo
+submodule is TiganyZ/soap_turbo at the commit turboGAP pins. gap_fit then
+computes the descriptor with the code turboGAP runs (stock soap_turbo has no
+`basis=poly3operator`, and differs from turboGAP's elsewhere), and it can fit
+dipoles (`dipole_parameter_name`) and local properties. `check_setup.sh` probes
+both. A machine with `gap_fit_env` uses that gap_fit instead and skips the
+build; it must pass the same probes.
 
 Start the runner on the `runner` machine:
 

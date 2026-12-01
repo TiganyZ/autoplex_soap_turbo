@@ -207,7 +207,28 @@ def stub_fit_potential(dataset, config, iteration):
         "train_error": {"rmse_energy_per_atom": 2.0, "rmse_forces": 0.08},
         "test_error": {"rmse_energy_per_atom": 20.0 / (1 + iteration), "rmse_forces": 0.2},
         "potential": {"files": [], "main": "stub_potential.xml"},
+        "hirshfeld": _stub_hirshfeld_fit(dataset, config),
     }
+
+
+def _stub_hirshfeld_fit(dataset, config):
+    """What fit_hirshfeld reports, when the run has a Hirshfeld model and labels for it."""
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+    from autoplex_soap_turbo.flows.iterative_energy import HIRSHFELD_KEY  # noqa: PLC0415
+
+    if not (config.get("hirshfeld") or {}).get("enabled"):
+        return None
+    labelled = [f for f in as_atoms(dataset["frames"]["train"]) if HIRSHFELD_KEY in f.arrays]
+    if not labelled:
+        raise ValueError("a Hirshfeld fit with no frame carrying volumes")
+    return {"n_frames": len(labelled), "n_atoms": sum(len(f) for f in labelled),
+            "potential": {"files": [], "main": "stub_hirshfeld.xml"}}
+
+
+@job(data="potential")
+def stub_export_potential(fit_result, dataset, config, iteration):
+    return {"iteration": iteration, "score": None, "pot_file": "gap_files/turbogap.gap",
+            "potential": {"files": [], "main": "stub_potential.gap"}}
 
 
 @job(data="frames")
@@ -233,16 +254,21 @@ def stub_sample_periodic(dataset, fit_result, config, iteration):
 
 
 @job(data="frames")
-def stub_vasp_statics(structures, iteration: int = 0):
-    """Labels each cell with a made-up energy, zero forces and zero virial."""
+def stub_vasp_statics(structures, iteration: int = 0, hirshfeld: bool = False):
+    """Labels each cell with a made-up energy, zero forces and zero virial.
+
+    A relabelled seed frame keeps its seed energy, as calibrated settings would.
+    """
     from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
 
     frames = []
     for index, frame in enumerate(as_atoms(structures)):
         frame = frame.copy()
-        frame.info["REF_energy"] = -7.0 * len(frame) + 0.01 * index
+        frame.info["REF_energy"] = frame.info.get("stub_seed_energy", -7.0 * len(frame) + 0.01 * index)
         frame.info["REF_virial"] = np.zeros(9)
-        frame.set_array("REF_forces", np.zeros((len(frame), 3)))
+        frame.set_array("REF_forces", frame.arrays.get("stub_seed_forces", np.zeros((len(frame), 3))))
+        if hirshfeld:
+            frame.set_array("REF_hirshfeld_v", np.full(len(frame), 0.8))
         frames.append(frame)
     return {"n_structures": len(frames), "n_harvested": len(frames), "n_failed": 0,
             "failures": [], "frames": frames_to_payload(frames)}
@@ -251,6 +277,7 @@ def stub_vasp_statics(structures, iteration: int = 0):
 _ENERGY_REPLACEMENTS = {
     "fit_potential": stub_fit_potential,
     "sample_periodic": stub_sample_periodic,
+    "export_potential": stub_export_potential,
 }
 
 
@@ -264,17 +291,135 @@ def stubbed_energy_stages() -> Iterator[None]:
 
     previous = {name: getattr(module, name) for name in _ENERGY_REPLACEMENTS}
     previous_stage = module._reference_stage
+    previous_relabel = module.hirshfeld_seed_frames
     for name, replacement in _ENERGY_REPLACEMENTS.items():
         setattr(module, name, replacement)
     module._reference_stage = lambda structures, settings, iteration: stub_vasp_statics(
-        structures, iteration
+        structures, iteration, hirshfeld=settings.hirshfeld.enabled
     )
+
+    def relabel_with_seed_labels(seed, settings):
+        # The stub VASP hands these back, so the relabel gate passes as with real
+        # calibrated settings.
+        chosen = previous_relabel(seed, settings)
+        for frame in chosen:
+            original = seed[int(frame.info[module.SEED_INDEX])]
+            frame.info["stub_seed_energy"] = original.info["REF_energy"]
+            frame.set_array("stub_seed_forces", np.asarray(original.arrays["REF_forces"]))
+        return chosen
+
+    module.hirshfeld_seed_frames = relabel_with_seed_labels
     try:
         yield
     finally:
         for name, original in previous.items():
             setattr(module, name, original)
         module._reference_stage = previous_stage
+        module.hirshfeld_seed_frames = previous_relabel
+
+
+# ------------------------------------------------------------------ mbd-nl --
+
+
+def _stub_ratio_errors(value: float) -> dict:
+    from autoplex_soap_turbo.aims.mbd_nl import LABELS  # noqa: PLC0415
+
+    return {label: {"n_atoms": 1, "rmse": value, "mae": value, "max_abs": value,
+                    "rmse_by_species": {}} for label in LABELS}
+
+
+@job(data="potential")
+def stub_fit_mbd_nl(dataset, energy_potential, config, iteration):
+    from autoplex_soap_turbo.aims.mbd_nl import LABELS  # noqa: PLC0415
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+    from autoplex_soap_turbo.flows.mbd_nl import _labelled  # noqa: PLC0415
+
+    train = as_atoms(dataset["frames"]["train"])
+    if len(_labelled(train)) != len(train):
+        raise ValueError("a training frame without both MBD-NL ratios reached the fit")
+    return {"iteration": iteration, "n_train": len(train),
+            "n_test": len(dataset["frames"]["test"]),
+            "fits": {label: {"n_frames": len(train)} for label in LABELS},
+            "potential": {label: [] for label in LABELS}}
+
+
+@job
+def stub_score_mbd_nl(dataset, energy_potential, fit_result, config, iteration):
+    errors = _stub_ratio_errors(0.01 / (1 + iteration))
+    return {"iteration": iteration,
+            "train": {"n_frames": len(dataset["frames"]["train"]), "local_properties": errors,
+                      "by_origin": {"seed": errors}},
+            "test": {"n_frames": len(dataset["frames"]["test"]), "local_properties": errors,
+                     "by_origin": {"seed": errors}}}
+
+
+@job(data="frames")
+def stub_sample_mbd_nl(dataset, energy_potential, fit_result, config, iteration):
+    """Rattled copies of training cells, with every ratio stripped as the real one does."""
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+    from autoplex_soap_turbo.flows.mbd_nl import _SAMPLED_ARRAYS  # noqa: PLC0415
+
+    rng = np.random.default_rng(700 + iteration)
+    frames = []
+    for frame in as_atoms(dataset["frames"]["train"])[:6]:
+        frame = frame.copy()
+        frame.positions += rng.normal(scale=0.08, size=frame.positions.shape)
+        for key in _SAMPLED_ARRAYS:
+            frame.arrays.pop(key, None)
+        frame.info.pop("origin", None)
+        frames.append(frame)
+    return {"iteration": iteration, "method": "stub", "n_candidates": len(frames),
+            "frames": frames_to_payload(frames)}
+
+
+@job(data="frames")
+def stub_aims_mbd_nl(structures, label: str = ""):
+    """Labels every atom with plausible ratios, as the harvest would."""
+    from autoplex_soap_turbo.aims.mbd_nl import ALPHA_RATIO_KEY, C6_RATIO_KEY  # noqa: PLC0415
+    from autoplex_soap_turbo.flows.common import as_atoms  # noqa: PLC0415
+
+    frames = []
+    for frame in as_atoms(structures):
+        frame = frame.copy()
+        frame.set_array(ALPHA_RATIO_KEY, np.full(len(frame), 0.7))
+        frame.set_array(C6_RATIO_KEY, np.full(len(frame), 0.6))
+        frames.append(frame)
+    return {"n_structures": len(frames), "n_harvested": len(frames), "n_failed": 0,
+            "failures": [], "frames": frames_to_payload(frames)}
+
+
+@job(data="potential")
+def stub_export_mbd_nl(fit_result, energy_potential, config):
+    return {"iteration": fit_result["iteration"], "pot_file": "gap_files/turbogap.gap",
+            "potential": []}
+
+
+_MBD_NL_REPLACEMENTS = {
+    "fit_mbd_nl": stub_fit_mbd_nl,
+    "score_mbd_nl": stub_score_mbd_nl,
+    "sample_mbd_nl": stub_sample_mbd_nl,
+    "export_mbd_nl": stub_export_mbd_nl,
+}
+
+
+@contextlib.contextmanager
+def stubbed_mbd_nl_stages() -> Iterator[None]:
+    """:func:`stubbed_cluster_stages` for ``flows.mbd_nl``: the fit, scoring,
+    sampler, export and FHI-aims are faked; loading, the split, selection and
+    the merge stay real."""
+    from autoplex_soap_turbo.flows import mbd_nl as module
+
+    previous = {name: getattr(module, name) for name in _MBD_NL_REPLACEMENTS}
+    previous_stage = module._aims_stage
+    for name, replacement in _MBD_NL_REPLACEMENTS.items():
+        setattr(module, name, replacement)
+    module._aims_stage = lambda structures, settings, label: stub_aims_mbd_nl(structures, label)
+    try:
+        yield
+    finally:
+        for name, original in previous.items():
+            setattr(module, name, original)
+        module._aims_stage = previous_stage
 
 
 @job(data="frames")

@@ -137,6 +137,7 @@ Inherits `worker`, `exec_config` and `resources` from `WorkerSettings`.
 | `md` | `dict` | `{}` |  |
 | `discard_initial` | `int` | `2` |  |
 | `timeout` | `int \| None` | `None` |  |
+| `start_config_types` | `list[str]` | `[]` | Config types a sampling run may start from; empty means any training frame, which in a mixed dataset can be a dimer. |
 | `mc` | `dict` | `{}` | Grand-canonical Monte-Carlo settings, used only when `method` is `gcmc`. Written verbatim into turboGAP's input, so the syntax is turboGAP's own; see `docs/keywords.md` in the turboGAP source. |
 | `mc_species` | `list[str]` | `[]` | Species, or molecule names, the walk may insert and remove. |
 | `mc_mu` | `list[float]` | `[]` | Chemical potential of each entry in `mc_species`, in eV. There is no default worth having: a walk with a guessed mu runs and means nothing. |

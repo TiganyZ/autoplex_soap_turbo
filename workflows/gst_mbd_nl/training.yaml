@@ -1,0 +1,88 @@
+# MBD-NL ratio GAPs for Ge-Sb-Te: each atom's VV polarizability and C6 relative to
+# the free atom (mbd_nl_alpha_ratio, mbd_nl_c6_ratio), fitted with gap_fit as local
+# properties on the frozen v8_3 energy GAP's soap_turbo descriptor, for turboGAP's
+# vdw_type = mbd-nl. README.md has the stages and the machines.
+
+name: gst_mbd_nl
+project: autoplex
+species_list: [Ge, Sb, Te]
+# 0: seed + new structures; 1: + 12 frames from GAP NPT MD at 10 kbar.
+iterations: 2
+
+dataset:
+  # python data/make_seed.py: 856 GAP-18 frames, 49k atoms, FHI-aims light labels.
+  initial: data/seed.xyz
+  # python data/make_new_structures.py: crystals and dense a-GST, labelled first.
+  new_structures: data/new_structures.xyz
+  # Seed and new structures are each split this way; sampled frames train only.
+  test_fraction: 0.15
+  seed: 0
+  load_worker: alto_worker
+
+aims:
+  worker: roihu_cpu_aims
+  exec_config: roihu_aims_config
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 1, time: "00:30:00"}
+  # 180-atom a-GST, light, Gamma: 4-5 min on 128 ranks (the seed's runs).
+  resource_tiers:
+    - max_atoms: 100
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 64, mem_per_cpu: 2G, time: "01:00:00"}
+    - max_atoms: null
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 128, mem_per_cpu: 2G, time: "01:30:00"}
+  # As the seed: VASP's KSPACING 0.25 rule, Gamma from 100 atoms up.
+  kspacing: 0.25
+  gamma_only_min_atoms: 100
+  # Light in-solid / tight free-atom VV values (FHI-aims 260501), as the seed.
+  free_reference: gst_tight
+  user_params: {species_dir: light}
+  max_attempts: 2
+  walltime_margin: 300
+
+fit:
+  worker: triton_gapfit
+  # gap_fit from setup/build_quip.sh (TiganyZ/QUIP turbogap-soap-turbo), OpenMP.
+  resources: {account: sumo, partition: sumo, nodes: 1, ntasks: 1,
+              cpus_per_task: 32, mem: "96G", time: "06:00:00"}
+  # bash data/copy_energy_gap.sh
+  energy_potential: data/gap_files/soap_turbo_pot_v8_3.xml
+  zeta: 4
+  # About the spread of a ratio within a species (0.02-0.04 in the seed).
+  delta: 0.04
+  n_sparse: 1500
+  sigma: 0.002
+  num_processes: 32
+
+sampling:
+  worker: roihu_cpu_turbogap
+  exec_config: roihu_turbogap_master_config
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 1, cpus_per_task: 16, time: "02:00:00"}
+  method: turbogap_md
+  # 180-atom amorphous cells of the seed.
+  start_config_types: [anneal, relax, NPT]
+  n_candidates: 40
+  discard_initial: 5
+  timeout: 5400
+  md:
+    # GAP alone at 10 kbar: about the density GAP + MBD-NL reaches at 0 bar.
+    md_nsteps: 4000
+    md_step: 2.0
+    thermostat: bussi
+    tau_t: 100.0
+    t_beg: 900.0
+    t_end: 600.0
+    barostat: berendsen
+    barostat_sym: isotropic
+    p_beg: 10000.0
+    p_end: 10000.0
+    tau_p: 1000.0
+    gamma_p: 10.0
+    write_xyz: 80
+
+selection:
+  method: fps
+  n_select: 12
+  min_separation: 2.2
