@@ -74,7 +74,7 @@ _machine_default() {
         python_module)  echo "" ;;   # module to load before uv/python is usable
         modules)        echo "" ;;   # comma-separated modules for compilers
         max_jobs)       echo "10" ;;
-        python_version) echo "3.11" ;;
+        python_version) echo "3.12" ;;
         # Absolute paths to binaries that are already installed on the machine.
         # Leave empty to have the setup scripts build them into work_dir.
         gap_fit_env)    echo "" ;;   # a shell file to source that puts gap_fit on PATH

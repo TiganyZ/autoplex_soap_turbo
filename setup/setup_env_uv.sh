@@ -4,7 +4,7 @@
 # Runs *on* the target machine. setup_all_machines.sh copies the repo across and
 # then invokes this; you can also run it by hand on a single machine:
 #
-#     bash setup/setup_env_uv.sh --work-dir "$PWD" --python 3.11
+#     bash setup/setup_env_uv.sh --work-dir "$PWD" --python 3.12
 #
 # Idempotent: re-running an existing environment upgrades it in place. Pass
 # --recreate to throw it away and start again.
@@ -17,7 +17,17 @@ REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." &>/dev/null && pwd)
 source "$SCRIPT_DIR/lib/common.sh"
 
 work_dir="$REPO_ROOT"
-python_version="3.11"
+python_version="3.12"
+
+# The runner and every worker must agree on jobflow-remote: its database schema
+# changes between versions. atomate2 0.1.7 needs Python >= 3.12.
+pinned_packages=(
+    "atomate2[strict]==0.1.7"
+    "jobflow-remote==1.0.2"
+    "jobflow==0.4.0"
+    "scipy<=1.17.1"
+)
+
 python_module=""
 modules=""
 autoplex_version=""
@@ -101,6 +111,16 @@ export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-${work_dir%/}/.uv-python}
 mkdir -p "$UV_CACHE_DIR" "$UV_PYTHON_INSTALL_DIR"
 
 # ------------------------------------------------------------------- venv ---
+# A venv cannot change its interpreter, and reusing one built for another
+# Python leaves pip resolving against the old one.
+if [ "$recreate" = "0" ] && [ -x "$env_dir/bin/python" ]; then
+    wanted_python=$(echo "$python_version" | cut -d. -f1,2)
+    env_python=$("$env_dir/bin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' || true)
+    if [ "$env_python" != "$wanted_python" ]; then
+        log "environment is Python $env_python, $wanted_python requested: recreating it"
+        recreate=1
+    fi
+fi
 if [ "$recreate" = "1" ] && [ -d "$env_dir" ]; then
     log "removing existing environment $env_dir"
     rm -rf "$env_dir"
@@ -207,9 +227,10 @@ fi
 # thousands of files. On a home directory with an inode quota that is the
 # difference between an environment that installs and one that dies partway
 # through with an unrelated-looking "failed to create directory" from whichever
-# package happened to be last. `strict-base` pins the same core versions without them.
+# package happened to be last. Not strict-base either: it pins an older
+# atomate2. pinned_packages takes its place.
 if [ -z "$extras" ]; then
-    extras="strict-base,tests"
+    extras="tests"
     case ",$roles," in
         *,aims,*) extras="$extras,aims" ;;   # pyfhiaims, for the FHI-aims parser
     esac
@@ -234,13 +255,11 @@ esac
 
 if [ "$needs_autoplex" = "1" ]; then
     log "installing autoplex (editable, from the submodule) with extras: $extras"
-    uv pip install -e "$autoplex_dir[$extras]"
+    uv pip install -e "$autoplex_dir[$extras]" "${pinned_packages[@]}"
 else
     log "roles are '$roles': no fitting here, so autoplex is not installed"
     log "installing atomate2 and the FHI-aims reader directly"
-    # The version autoplex pins for Python >= 3.11; it brings the split pymatgen, whose
-    # FHI-aims I/O (pymatgen-io-aims) this package depends on.
-    uv pip install "atomate2[strict]==0.1.5" pyfhiaims
+    uv pip install "${pinned_packages[@]}" pyfhiaims
 fi
 
 # turboGAP's own quip_xml_to_gap/make_gap_files.py parses the GAP XML with

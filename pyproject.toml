@@ -20,8 +20,8 @@ dependencies = [
     "pyyaml>=6.0",
     # The workflows are submitted through jobflow-remote, which autoplex itself
     # does not require -- it only needs jobflow.
-    "jobflow>=0.1.17",
-    "jobflow-remote>=0.1.5",
+    "jobflow>=0.4.0",
+    "jobflow-remote>=1.0.2",
     # pymatgen 2026 moved FHI-aims I/O (pymatgen.io.aims) into its own package.
     "pymatgen-io-aims>=0.2",
 ]

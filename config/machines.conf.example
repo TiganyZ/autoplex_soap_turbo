@@ -46,7 +46,7 @@ mongodb_auth_source=              # leave empty to authenticate against $mongodb
 #   python_module=...         module load'ed before python/uv is usable
 #   modules=a,b,c             modules load'ed before compiling turboGAP
 #   max_jobs=N                jobflow-remote concurrency cap       (default 10)
-#   python_version=3.11       interpreter for the uv venv
+#   python_version=3.12       interpreter for the uv venv
 #   vasp_cmd="srun vasp_std"  VASP launch command
 #   run_dir=/path             where jobflow-remote creates job directories
 #                             (default <work_dir>/run), e.g. on a filesystem with
