@@ -225,6 +225,7 @@ def test_mpi_ranks_launches_under_srun_with_threads_each(tmp_path, monkeypatch):
         return R()
 
     monkeypatch.setattr(dg.subprocess, "run", fake_run)
+    monkeypatch.setattr(dg, "links_mpi", lambda executable: True)
     dg.run_gap_fit(
         ["gp_file=x.xml"], num_processes=6, workdir=tmp_path, mpi_ranks=8
     )

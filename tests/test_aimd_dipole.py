@@ -192,3 +192,31 @@ def test_config_requires_an_aimd_section(tmp_path):
     shutil.copy(WORKFLOW / "gap_hypers.yaml", tmp_path)
     with pytest.raises(ConfigError, match="exactly one"):
         AimdDipoleConfig.from_file(tmp_path / "training.yaml")
+
+
+def test_dataset_include_adds_labelled_frames(tmp_path):
+    import shutil
+
+    import yaml
+    from ase import Atoms
+    from ase.io import write
+
+    from autoplex_soap_turbo.config import TrainingConfig
+    from autoplex_soap_turbo.flows.iterative_dipole import prepare_dataset
+
+    def water(mu):
+        a = Atoms("OH2", positions=[[0, 0, 0], [0.96, 0, 0], [-0.24, 0.93, 0]])
+        a.info["mu"] = np.array(mu, dtype=float)
+        return a
+
+    write(tmp_path / "seed.xyz", [water([0.1, 0, 0]) for _ in range(5)])
+    write(tmp_path / "extra.xyz", [water([0, 0.2, 0]) for _ in range(5)])
+    ice = WORKFLOW.parent / "water_ice_dipole"
+    shutil.copy(ice / "gap_hypers.yaml", tmp_path)
+    raw = yaml.safe_load((ice / "training.yaml").read_text())
+    raw["dataset"].update(initial="seed.xyz", include=["extra.xyz"])
+    cfg = tmp_path / "training.yaml"
+    cfg.write_text(yaml.safe_dump(raw))
+    settings = TrainingConfig.from_file(cfg)
+    out = prepare_dataset.__wrapped__(settings.as_dict())
+    assert out["n_with_target"] == 10

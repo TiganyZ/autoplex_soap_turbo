@@ -1,0 +1,108 @@
+# A water dipole/polarizability GAP over liquid and ten ice polymorphs.
+# Seed: 120 unlabelled ice clusters (data/ice_clusters.xyz) get FHI-aims DFPT first;
+# the labelled liquid frames (data/liquid_dfpt.xyz) are added before the split.
+# Then turboGAP MD on the water GAP (PBE, TS via Hirshfeld volumes) from ice clusters
+# at 200 K finds new frames.
+name: water_ice_dipole
+project: autoplex
+species_list: [H, O]
+iterations: 3
+
+dataset:
+  initial: data/ice_clusters.xyz
+  include: [data/liquid_dfpt.xyz]
+  dipole_key: mu
+  polarizability_key: alpha
+  dipole_unit: e*angstrom
+  polarizability_unit: angstrom^3
+  periodic: false
+  train_fraction: 0.8
+  seed: 0
+
+sampling:
+  worker: roihu_turbogap
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 8, time: "01:00:00", mem_per_cpu: 4G}
+  method: turbogap_md
+  start_config_types: [ice_Ih, ice_Ic, ice_II, ice_III, ice_V, ice_VI, ice_VII,
+                       ice_VIII, ice_IX, ice_XI]
+  energy_potential: /scratch/project_2003566/zarrout1/potentials/water_vdw_gap/gap_files/gap_files/water_vdw_gen6_g4.gap
+  carry_dipole_model: true
+  n_candidates: 75
+  discard_initial: 25        # first 0.5 ps: the GenIce geometry relaxes and heats the cluster
+  md:
+    md_nsteps: 2000
+    md_step: 0.5
+    thermostat: bussi
+    tau_t: 20.0              # sampling only; at 100 fs the cluster is still ~350 K at 0.5 ps
+    t_beg: 200.0
+    t_end: 200.0
+    write_xyz: 20
+    vdw_type: ts
+    vdw_sr: 0.94
+    vdw_d: 20.0
+    vdw_rcut: 10.0           # below the ~16 A to the nearest periodic image of the cluster
+    vdw_buffer: 0.5
+    # Free-atom TS references for H, O (eV A^6, A, A^3).
+    vdw_c6_ref: 3.8843 9.3211
+    vdw_r0_ref: 1.6404 1.6881
+    vdw_alpha0_ref: 0.6668 0.8002
+  rattle_stdev: 0.05
+
+selection:
+  method: fps
+  n_select: 16
+  min_separation: 0.80
+  min_pair_separation: {"O-O": 2.4}
+  max_atoms: 72
+  r_cut: 6.0
+  n_bins: 40
+  sigma: 0.2
+
+aims:
+  worker: roihu_worker
+  exec_config: roihu_aims_config
+  resources: {account: project_2003566, partition: small, nodes: 1,
+              ntasks_per_node: 1, time: "00:30:00", mem: 8G}
+  resource_tiers:
+    - max_atoms: 30
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 32, time: "01:00:00", mem_per_cpu: 2G}
+    - max_atoms: 54
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 64, time: "01:30:00", mem_per_cpu: 2G}
+    - max_atoms: null
+      resources: {account: project_2003566, partition: small, nodes: 1,
+                  ntasks_per_node: 128, time: "02:00:00", mem_per_cpu: 2G}
+  max_attempts: 3
+  walltime_margin: 300.0
+  molecular: true
+  # Same DFPT settings as the liquid frames in data/liquid_dfpt.xyz.
+  user_params:
+    species_dir: /projappl/project_2006384/install/FHIaims/species_defaults/defaults_2020/tight
+    xc: pbe
+    electric_field_response: DFPT
+    output: [dipole, mulliken]
+    compute_forces: true
+    sc_iter_limit: 200
+    sc_accuracy_rho: 1.0e-5
+    KS_method: parallel
+  require_all: false
+
+fit:
+  worker: triton_gapfit
+  resources: {account: sumo, partition: sumo, nodes: 1, ntasks: 8,
+              cpus_per_task: 1, time: "02:00:00"}
+  hyperparameters_file: gap_hypers.yaml
+  mpi_ranks: 8
+  num_processes: 1
+  default_dipole_sigma: 0.02   # e*A, ~5% of the monomer 0.385
+  default_sigma: [0.001, 0.1, 0.1, 0.1]
+  e0: {H: 0.0, O: 0.0}
+  gap_file_name: water_ice_dipole.xml
+
+energy_fit:
+  enabled: false
+
+validation:
+  enabled: false

@@ -69,6 +69,7 @@ Where the seed data comes from and what convention it is in.
 | `grow_test_set` | `bool` | `False` | Whether each iteration's new frames are also split into the test set. False, and it should stay false if you intend to compare iterations. The point of the per-iteration test error is to say whether the model got better, and that is ... |
 | `drop_info_keys` | `list[str]` | `['beta', 'epsilon']` | `info` entries to discard. The reference water data carries an empty `beta=""` that some extxyz readers choke on. |
 | `max_initial_frames` | `int \| None` | `None` |  |
+| `include` | `list[str]` | `[]` | Labelled extxyz files (e*Angstrom, Angstrom^3) added to `initial` before the split, including after a seed reference pass. |
 
 ## `fit`
 

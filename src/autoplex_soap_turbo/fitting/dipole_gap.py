@@ -212,6 +212,13 @@ def check_gap_fit_supports_dipoles(executable: str = "gap_fit") -> None:
             "put it there; see gap_fit_env= in config/machines.conf."
         )
 
+    # An MPI build aborts on --help and can lose unflushed lines, so ask the binary.
+    try:
+        if b"dipole_parameter_name" in Path(path).read_bytes():
+            return
+    except OSError:
+        pass
+
     try:
         help_text = subprocess.run(
             [executable, "--help"], capture_output=True, text=True, timeout=120
@@ -274,6 +281,24 @@ def _arguments_or_config_file(arguments: list[str], workdir: Path) -> list[str]:
     return [f"config_file={config.name}"]
 
 
+def links_mpi(executable: str = "gap_fit") -> bool | None:
+    """Whether ``executable`` links an MPI library; None when ldd cannot say."""
+    path = shutil.which(executable)
+    if path is None:
+        return None
+    try:
+        out = subprocess.run(["ldd", path], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return _ldd_lists_mpi(out.stdout)
+
+
+def _ldd_lists_mpi(ldd_output: str) -> bool:
+    return bool(re.search(r"\blib(mpi|mpich|mpifort|mpi_mpifh)[._]", ldd_output))
+
+
 def run_gap_fit(
     arguments: list[str],
     num_processes: int = 1,
@@ -313,6 +338,16 @@ def run_gap_fit(
     if gap_file is None:
         raise ValueError("the gap_fit arguments contain no gp_file=")
     gap_path = workdir / gap_file
+
+    if mpi_ranks and mpi_ranks > 1 and links_mpi(executable) is False:
+        # srun -n N on a serial binary runs N whole fits that all write gp_file,
+        # leaving an XML spliced from several of them that quip cannot parse.
+        logger.warning(
+            "%s is not an MPI build: running one process with %d threads instead "
+            "of %d ranks x %d", executable, mpi_ranks * num_processes, mpi_ranks,
+            num_processes,
+        )
+        num_processes, mpi_ranks = mpi_ranks * num_processes, None
 
     environment = os.environ.copy()
     environment["OMP_NUM_THREADS"] = str(num_processes)

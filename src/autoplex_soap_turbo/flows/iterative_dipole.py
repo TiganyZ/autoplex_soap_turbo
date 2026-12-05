@@ -144,6 +144,20 @@ def prepare_dataset(config: dict, harvested: dict | None = None) -> dict:
             polarizability_key=dataset.polarizability_key,
         )
 
+    for path in dataset.include:
+        extra = read_dataset(settings.resolve(path))
+        extra = drop_info_keys(extra, dataset.drop_info_keys)
+        extra = ensure_cell(
+            extra, box=dataset.box, min_vacuum=dataset.min_vacuum, periodic=dataset.periodic
+        )
+        extra = convert_dataset_units(
+            extra,
+            dipole_key=dataset.dipole_key,
+            polarizability_key=dataset.polarizability_key,
+        )
+        logger.info("included %d frames from %s", len(extra), path)
+        frames = list(frames) + extra
+
     with_target = frames_with_target(frames, dataset.dipole_key)
     if not with_target:
         raise ValueError(
@@ -469,6 +483,9 @@ def sample_candidates(
     sampling = settings.sampling
     frames = dataset["frames"] if "frames" in dataset else dataset
     existing = as_atoms(frames["train"])
+    if sampling.start_config_types:
+        existing = [f for f in existing
+                    if f.info.get("config_type") in sampling.start_config_types] or existing
 
     workdir = Path.cwd() / f"sample_iteration_{iteration}"
     workdir.mkdir(parents=True, exist_ok=True)

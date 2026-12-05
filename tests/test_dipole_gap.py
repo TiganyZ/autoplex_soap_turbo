@@ -336,3 +336,62 @@ def test_a_prediction_hoisted_onto_the_calculator_is_still_found():
     frame.calc = SinglePointCalculator(frame, dipole=np.array([0.1, 0.2, 0.3]))
 
     assert np.allclose(_predicted_value(frame, "dipole"), [0.1, 0.2, 0.3])
+
+
+LDD_OPENMP = """\tlinux-vdso.so.1 (0x00007ffd)
+\tlibopenblas.so.0 => /appl/openblas-0.3.28/lib/libopenblas.so.0 (0x0000)
+\tlibgomp.so.1 => /lib64/libgomp.so.1 (0x0000)
+"""
+LDD_OPENMPI = LDD_OPENMP + "\tlibmpi_mpifh.so.40 => /appl/openmpi/lib/libmpi_mpifh.so.40 (0x0000)\n" \
+    "\tlibmpi.so.40 => /appl/openmpi/lib/libmpi.so.40 (0x0000)\n"
+
+
+def test_ldd_tells_an_mpi_build_from_an_openmp_one():
+    from autoplex_soap_turbo.fitting.dipole_gap import _ldd_lists_mpi
+
+    assert _ldd_lists_mpi(LDD_OPENMPI)
+    assert not _ldd_lists_mpi(LDD_OPENMP)
+
+
+def test_a_serial_gap_fit_is_not_launched_under_srun(tmp_path, monkeypatch):
+    import autoplex_soap_turbo.fitting.dipole_gap as dg
+
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen["command"] = command
+        seen["threads"] = kwargs["env"]["OMP_NUM_THREADS"]
+        (tmp_path / "x.xml").write_text("<GAP_params/>")
+
+        class Result:
+            returncode = 0
+        return Result()
+
+    monkeypatch.setattr(dg.subprocess, "run", fake_run)
+    monkeypatch.setattr(dg, "links_mpi", lambda executable: False)
+    dg.run_gap_fit(["gp_file=x.xml"], num_processes=1, workdir=tmp_path, mpi_ranks=8)
+
+    assert "srun" not in seen["command"]
+    assert seen["threads"] == "8"
+
+
+def test_dipole_support_is_read_from_the_binary_when_help_is_truncated(tmp_path, monkeypatch):
+    import autoplex_soap_turbo.fitting.dipole_gap as dg
+
+    exe = tmp_path / "gap_fit"
+    exe.write_bytes(b"\x7fELF...param_register dipole_parameter_name ...")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{__import__('os').environ['PATH']}")
+
+    def truncated_help(*args, **kwargs):
+        class Result:
+            stdout = "atoms_filename type=STRING\n"
+            stderr = "SYSTEM ABORT: proc=0 Exit: Mandatory argument(s) missing"
+        return Result()
+
+    monkeypatch.setattr(dg.subprocess, "run", truncated_help)
+    dg.check_gap_fit_supports_dipoles("gap_fit")
+
+    exe.write_bytes(b"\x7fELF... no such option here")
+    with pytest.raises(RuntimeError, match="dipole_parameter_name"):
+        dg.check_gap_fit_supports_dipoles("gap_fit")

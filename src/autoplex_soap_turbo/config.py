@@ -147,6 +147,10 @@ class DatasetSettings:
     drop_info_keys: list[str] = field(default_factory=lambda: ["beta", "epsilon"])
     max_initial_frames: int | None = None
 
+    #: Labelled extxyz files (e*Angstrom, Angstrom^3) added to ``initial``
+    #: before the split, including after a seed reference pass.
+    include: list[str] = field(default_factory=list)
+
 
 @dataclass
 class WorkerSettings:
