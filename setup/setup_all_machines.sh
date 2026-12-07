@@ -102,7 +102,7 @@ for name in $(machine_names); do
         log "$name: syncing the repository"
         sync_excludes=(
             --exclude '.git' --exclude '.uv-cache' --exclude '.uv-python'
-            --exclude 'autoplex_venv' --exclude '__pycache__'
+            --exclude 'autoplex_venv' --exclude '.venv' --exclude '__pycache__'
             --exclude 'config/generated'
         )
         if machine_is_local "$name"; then
