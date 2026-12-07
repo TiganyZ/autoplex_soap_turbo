@@ -275,7 +275,7 @@ def render_project(config: dict, exec_configs: str) -> str:
     #     OSError: [Errno 122] Disk quota exceeded:
     #     '.jfremote/autoplex/tmp/download/...'
     #
-    # after the DFT has already run: the job reaches TERMINATED on the worker,
+    # after the DFT has already run: the job reaches RUN_FINISHED on the worker,
     # the runner retries three times, and the whole flow stalls in REMOTE_ERROR
     # with its results sitting intact on the cluster. Same reason `work_dir` is
     # on local disk; this is the one path that was left behind.

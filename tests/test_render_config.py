@@ -48,7 +48,7 @@ def machines_config() -> dict:
                 "python_module": "python-data/3.12",
                 "modules": "gcc/15.2.0",
                 "max_jobs": "10",
-                "python_version": "3.11",
+                "python_version": "3.12",
                 "gap_fit_env": "",
                 "turbogap_bin": "",
                 "aims_exec_config": "",
