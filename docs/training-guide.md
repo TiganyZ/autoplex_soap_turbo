@@ -89,6 +89,11 @@ machine cluster-cpu \
 | `gapfit` | `gap_fit` | `<machine>_gapfit` |
 | `turbogap` | turboGAP MD and Monte Carlo | `<machine>_turbogap` |
 
+Every Slurm machine except the runner also gets `<machine>_shell`, which runs
+jobs on the login node without Slurm. Use it only for jobs that move data
+between stores (a harvest, jobflow's `store_inputs`); on a project with low
+fairshare these otherwise queue for days.
+
 Dashes in a machine name become underscores in its worker names. Settings files
 refer to workers by these names.
 

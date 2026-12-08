@@ -39,6 +39,12 @@ DEFAULT_RESOURCES = {
     "gapfit": {"nodes": 1, "cpus_per_task": 48, "time": "1-00:00:00"},
 }
 
+#: The ``<machine>_shell`` worker runs on a cluster's login node, outside Slurm.
+#: It is for jobs that only move data between stores (a harvest, jobflow's
+#: store_inputs), which otherwise queue behind the project's fairshare.
+SHELL_ROLE = "shell"
+SHELL_MAX_JOBS = 4
+
 
 def worker_name(machine: dict, role: str | None = None) -> str:
     """Worker label for a machine, optionally specialised to one role."""
@@ -196,8 +202,10 @@ def worker_block(machine: dict, role: str | None) -> list[str]:
     """One ``workers:`` entry, as indented YAML lines."""
     indent = " " * 4
     lines = [f"  {worker_name(machine, role)}:"]
+    on_login_node = role == SHELL_ROLE
+    scheduler = "shell" if on_login_node else machine["scheduler"]
     lines.append(f"{indent}type: {'local' if is_runner(machine) else 'remote'}")
-    lines.append(f"{indent}scheduler_type: {machine['scheduler']}")
+    lines.append(f"{indent}scheduler_type: {scheduler}")
 
     # Job directories; apart from the install when its filesystem is short of space or inodes.
     run_dir = (machine.get("run_dir") or f"{machine['work_dir'].rstrip('/')}/run").rstrip("/")
@@ -206,7 +214,8 @@ def worker_block(machine: dict, role: str | None) -> list[str]:
     if not is_runner(machine):
         lines.append(f"{indent}host: {machine['host']}")
 
-    lines.append(f"{indent}max_jobs: {machine['max_jobs']}")
+    max_jobs = SHELL_MAX_JOBS if on_login_node else machine["max_jobs"]
+    lines.append(f"{indent}max_jobs: {max_jobs}")
 
     # jobflow-remote checks a worker by running a command and requiring exactly
     # "test" back on both streams. A cluster login shell rarely obliges: Roihu's
@@ -216,7 +225,7 @@ def worker_block(machine: dict, role: str | None) -> list[str]:
     # own output out of the surrounding noise.
     lines.append(f"{indent}sanitize_command: true")
 
-    if machine["scheduler"] == "slurm" and machine["account"]:
+    if scheduler == "slurm" and machine["account"]:
         # jobflow-remote merges these into every submission script for the
         # worker, so a workflow only has to name the worker to land on the
         # right account and partition.
@@ -294,6 +303,8 @@ def render_project(config: dict, exec_configs: str) -> str:
         lines += worker_block(machine, None)
         for role in roles_of(machine):
             lines += worker_block(machine, role)
+        if machine["scheduler"] == "slurm" and not is_runner(machine):
+            lines += worker_block(machine, SHELL_ROLE)
 
     lines.append("queue:")
     lines.append("  store:")

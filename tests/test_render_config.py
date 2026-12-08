@@ -190,6 +190,38 @@ def test_every_worker_sanitizes_its_command_output(render_config):
         assert worker.get("sanitize_command") is True, f"{name} does not sanitize"
 
 
+def test_a_slurm_machine_gets_a_login_node_shell_worker(render_config):
+    """Jobs that only move data between stores can run without queueing."""
+    base = pytest.importorskip(
+        "jobflow_remote.config.base", reason="needs jobflow-remote installed"
+    )
+    config = machines_config()
+    config["mongodb"] = {
+        "host": "h", "port": "1", "database": "d",
+        "username": "u", "password": "p", "auth_source": "",
+    }
+    rendered = yaml.safe_load(render_config.render_project(config, ""))
+    base.Project.model_validate(rendered)
+
+    shell = rendered["workers"]["cluster_shell"]
+    assert shell["scheduler_type"] == "shell"
+    assert shell["host"] == "cl1"
+    assert shell["work_dir"] == "/scratch/test/run/shell"
+    assert "resources" not in shell
+    assert rendered["workers"]["cluster_worker"]["scheduler_type"] == "slurm"
+
+
+def test_the_runner_gets_no_shell_worker(render_config):
+    config = machines_config()
+    config["machines"][0]["roles"] = "runner,vasp"
+    config["mongodb"] = {
+        "host": "h", "port": "1", "database": "d",
+        "username": "u", "password": "p", "auth_source": "",
+    }
+    rendered = yaml.safe_load(render_config.render_project(config, ""))
+    assert "cluster_shell" not in rendered["workers"]
+
+
 def test_job_directories_follow_run_dir_when_it_is_set(render_config):
     config = machines_config()
     config["mongodb"] = {
