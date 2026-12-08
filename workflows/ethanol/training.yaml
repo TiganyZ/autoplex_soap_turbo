@@ -95,11 +95,12 @@ dataset:
 sampling:
   worker: roihu_cpu_turbogap
   resources:
-    account: project_2003566
+    account: project_2006384
     partition: small
     nodes: 1
     ntasks_per_node: 16
-    time: "04:00:00"
+    # Runs take under 2 min; a short limit lets Slurm backfill the job.
+    time: "00:15:00"
     # Memory is requested explicitly because Roihu hands out 1 GB per CPU by
     # default, and turboGAP's demand scales with ranks rather than being
     # divided among them: every MPI rank loads its own copy of the potential,
@@ -235,7 +236,7 @@ aims:
   # The dispatcher only. It generates the per-structure jobs below and does no
   # arithmetic itself.
   resources:
-    account: project_2003566
+    account: project_2006384
     partition: small
     nodes: 1
     ntasks_per_node: 1
@@ -263,7 +264,7 @@ aims:
   resource_tiers:
     - max_atoms: 18
       resources:
-        account: project_2003566
+        account: project_2006384
         partition: small
         nodes: 1
         ntasks_per_node: 32
@@ -277,7 +278,7 @@ aims:
         mem_per_cpu: 2G
     - max_atoms: 45
       resources:
-        account: project_2003566
+        account: project_2006384
         partition: small
         nodes: 1
         ntasks_per_node: 64
@@ -285,7 +286,7 @@ aims:
         mem_per_cpu: 2G
     - max_atoms: 90
       resources:
-        account: project_2003566
+        account: project_2006384
         partition: small
         nodes: 1
         ntasks_per_node: 128
@@ -293,7 +294,7 @@ aims:
         mem_per_cpu: 2G
     - max_atoms: 180
       resources:
-        account: project_2003566
+        account: project_2006384
         partition: small
         nodes: 1
         # 128, not 384. Measured on this exact calculation: 384 cores gave
@@ -309,7 +310,7 @@ aims:
         mem_per_cpu: 2G
     - max_atoms: null
       resources:
-        account: project_2003566
+        account: project_2006384
         partition: small
         nodes: 1
         # Unreachable while selection.max_atoms is 180, and sized by the same
